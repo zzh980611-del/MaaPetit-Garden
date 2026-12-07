@@ -101,8 +101,8 @@ jobs:
           edit('client/src/components/TitleBar.tsx','h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0','garden-titlebar h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0')
           edit('client/src/types/config.ts',"export const defaultAccentColor: AccentColor = 'quece';","export const defaultAccentColor: AccentColor = 'petit';")
           edit('client/src/themes/index.ts',"const DEFAULT_ACCENT: AccentColor = 'quece';","const DEFAULT_ACCENT: AccentColor = 'petit';")
-          edit('client/src/types/config.ts','  width: 1000,\n  height: 618,','  width: 400,\n  height: 515,')
-          p='client/src-tauri/tauri.conf.json'; d=json.loads(read(p)); w=d['app']['windows'][0]; w.update(width=400,height=515,minWidth=350,minHeight=380); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
+          edit('client/src/types/config.ts','  width: 1000,\n  height: 618,','  width: 320,\n  height: 365,')
+          p='client/src-tauri/tauri.conf.json'; d=json.loads(read(p)); w=d['app']['windows'][0]; w.update(width=320,height=365,minWidth=300,minHeight=340); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
           p='client/src/themes/presets/light.json'; d=json.loads(read(p)); d.update(bg=dict(primary='#FCFAF1',secondary='#FFFDF7',tertiary='#F0EFE3',hover='#E9ECDC',active='#DDE6D1'),text=dict(primary='#34483B',secondary='#4D6353',tertiary='#5B6D60',muted='#6A7768'),border=dict(default='#DADBCB',strong='#AAB9A5'),shadow=dict(sm='0 1px 3px rgb(55 75 53 / 0.07)',md='0 4px 14px rgb(55 75 53 / 0.10)',lg='0 12px 36px rgb(55 75 53 / 0.13)')); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
           p='client/src/themes/presets/accents/petit.json'; d=json.loads(read(p)); d.update(default='#507C54',hover='#406645',secondary='#C29430',light='#E5EEDB'); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
           changes[csspath]=read(csspath)+'\n'+(Path(__file__).parent/'garden.css').read_text(encoding='utf-8')
@@ -112,13 +112,13 @@ jobs:
           edit(app, '        )}\n      </div>\n      {toaster}\n    </div>\n  );\n}', '        )}\n        </>}\n      </div>\n      {toaster}\n    </div>\n  );\n}')
           edit(app, 'setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (', '!isTauri() && setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (')
           edit(app, 'const shouldAutoRun = isAutoStart || autoRunOnLaunch;', 'const shouldAutoRun = !isTauri() && (isAutoStart || autoRunOnLaunch);')
-          edit(app, 'if (isValidWindowSize(width, height)) {\n          await setWindowSize(width, height);', 'if (isValidWindowSize(width, height)) {\n          const target = isTauri() && width > 640 ? defaultWindowSize : { width, height };\n          await setWindowSize(target.width, target.height);')
-          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_WIDTH = 800;', 'export const MIN_WINDOW_WIDTH = 350;')
-          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_HEIGHT = 500;', 'export const MIN_WINDOW_HEIGHT = 380;')
+          edit(app, 'if (isValidWindowSize(width, height)) {\n          await setWindowSize(width, height);', 'if (isValidWindowSize(width, height)) {\n          const target = isTauri() && (width > 640 || (width >= 395 && height >= 510 && !localStorage.getItem(\'garden-lite-compact-v2\'))) ? defaultWindowSize : { width, height };\n          if (isTauri()) { localStorage.setItem(\'garden-lite-compact-v2\', \'1\'); setWindowSizeStore(target); }\n          await setWindowSize(target.width, target.height);')
+          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_WIDTH = 800;', 'export const MIN_WINDOW_WIDTH = 300;')
+          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_HEIGHT = 500;', 'export const MIN_WINDOW_HEIGHT = 340;')
           exp='client/src/types/exploration.ts'
           edit(exp, 'export type ExplorationSettings = Record<ExplorationFeature, boolean>;', """export type ExplorationSettings = Record<ExplorationFeature, boolean>;
           export function isGardenFeature(key: ExplorationFeature): boolean {
-            return ['AssistDialogue','AssistAutoJump','AssistAutoEat','AssistFishing','AssistRhythm','AssistCooking'].includes(key);
+            return ['AssistDialogue','AssistAutoJump','AssistAutoEat','AssistFishing','AssistRhythm'].includes(key);
           }""")
           edit(exp, 'return [key, value];', 'return [key, isGardenFeature(key) && value];')
           store='client/src/stores/appStore.ts'
@@ -191,11 +191,36 @@ jobs:
           .garden-lite-footer{flex-shrink:0;display:flex;align-items:center;gap:6px;border-top:1px solid var(--color-border);padding:6px 12px;font-size:11px;color:var(--color-text-secondary)}.garden-lite-footer-right{margin-left:auto}.garden-lite-dot{width:7px;height:7px;border-radius:50%;background:var(--color-text-muted)}.garden-lite-dot.live{background:var(--color-success)}.garden-lite-dot.error{background:var(--color-error)}.garden-lite-error{font-size:11px;color:var(--color-error);overflow-wrap:anywhere}
           .garden-lite-settings-card{padding:10px;display:flex;flex-direction:column;gap:8px}.garden-lite-settings-card h3{font-weight:700;font-size:13px}.garden-lite-option{border-top:1px solid var(--color-border);padding-top:7px}.garden-lite-setting-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}.garden-lite-theme{display:flex;gap:3px}.garden-lite-theme button{border:1px solid var(--color-border);border-radius:6px;padding:4px 6px}.garden-lite-theme button[aria-pressed=true]{background:var(--color-accent-light);color:var(--color-accent)}
           .garden-lite-hotkeys .grid > div:has(.lucide-play),.garden-lite-hotkeys .grid > div:has(.lucide-stop-circle){display:none}.garden-lite-log-toggle{display:flex;justify-content:space-between;padding:8px 10px;background:var(--color-bg-secondary);border:1px solid var(--color-border);border-radius:9px}.garden-lite-log{height:220px;flex-shrink:0}.garden-lite-log #logs-panel{height:100%}
+          /* Garden Lite v2: compact five-feature dashboard */
+          .garden-lite{font-size:12px;line-height:1.35}
+          html:not(.dark) .garden-lite{--color-accent:#507C54;--color-accent-hover:#406645;--color-accent-light:#E5EEDB;--color-on-accent:#fff}
+          html.dark .garden-lite{--color-accent:#87B98A;--color-accent-hover:#9DCA9D;--color-accent-light:#263A2A;--color-on-accent:#172B1C}
+          .garden-lite-top{padding:5px 8px}
+          .garden-lite-brand{font-size:14px}
+          .garden-lite-scroll{padding:7px 8px;gap:6px;scrollbar-width:thin}
+          .garden-lite-card{border-radius:8px}
+          .garden-lite-master{min-height:42px;padding:5px 8px;gap:7px}
+          .garden-lite-master-icon{width:27px;height:27px;border-radius:7px}
+          .garden-lite-master-text strong{font-size:13px;font-weight:650}
+          .garden-lite-master-text small{font-size:10px}
+          .garden-lite-list{gap:4px}
+          .garden-lite-row{min-height:30px;padding:4px 8px;gap:7px}
+          .garden-lite-label{font-weight:500}
+          .garden-lite-feature-icon{width:21px;height:21px;border-radius:6px}
+          .garden-lite-feature-icon svg{width:14px;height:14px}
+          .garden-lite-connection{padding:4px 7px;gap:4px}
+          .garden-lite-connection-row{gap:5px;color:var(--color-text-secondary)}
+          .garden-lite-connection-row>svg{flex-shrink:0}
+          .garden-lite-detect{margin-left:0;flex-shrink:0;font-size:10px}
+          .garden-lite-window{padding:3px 5px;background:transparent;border:0;font-size:11px}
+          .garden-lite-icon{width:25px;height:25px;border-radius:6px}
+          .garden-lite-footer{padding:3px 8px;min-height:31px;font-size:11px}
+          .garden-lite-footer-right{margin-left:auto}
           '@ | Set-Content -LiteralPath .garden-patch/garden.css -Encoding utf8
           @'
           import { useEffect, useState } from 'react';
           import { useTranslation } from 'react-i18next';
-          import { ArrowLeft, ChevronUp, CookingPot, Fish, MessageSquareMore, Music, RefreshCw, Settings, Sparkles, Utensils, Monitor, Moon, Sun } from 'lucide-react';
+          import { ArrowLeft, ChevronUp, Fish, MessageSquareMore, Music, RefreshCw, Settings, Sparkles, Utensils, Monitor, Moon, Sun } from 'lucide-react';
           import { useAppStore } from '@/stores/appStore';
           import { getExplorationStatusLabel, setExplorationEnabled, useExplorationStore } from '@/services/explorationService';
           import { EXPLORATION_INSTANCE_ID, type ExplorationFeature } from '@/types/exploration';
@@ -213,7 +238,6 @@ jobs:
             { key: 'AssistAutoEat', icon: Utensils, tone: 'gold' },
             { key: 'AssistFishing', icon: Fish, tone: 'green' },
             { key: 'AssistRhythm', icon: Music, tone: 'purple' },
-            { key: 'AssistCooking', icon: CookingPot, tone: 'peach' },
           ] as const;
           const OPTIONS = ['GameKey_Skip', 'AssistDialogueChoice', 'AssistDialogueChoiceSkipNpc', 'AssistDialogueChoiceBlacklist', 'FocusLostBehavior', 'GameDisplayProfile'];
           
@@ -263,10 +287,10 @@ jobs:
             };
             return (
               <div className="garden-lite flex flex-col flex-1 min-h-0">
-                <div className="garden-lite-top">
-                  <div className="garden-lite-brand"><Sparkles size={19}/><span>{showSettings ? '辅助设置' : 'MaaPetit'}</span>{!showSettings && <small>v0.2.0</small>}</div>
-                  <button type="button" className="garden-lite-icon" title={showSettings ? '返回' : '设置'} aria-label={showSettings ? '返回' : '设置'} onClick={() => setShowSettings(!showSettings)}>{showSettings ? <ArrowLeft size={18}/> : <Settings size={18}/>}</button>
-                </div>
+                {showSettings && <div className="garden-lite-top">
+                  <div className="garden-lite-brand"><span>辅助设置</span></div>
+                  <button type="button" className="garden-lite-icon" title="返回" aria-label="返回" onClick={() => setShowSettings(false)}><ArrowLeft size={16}/></button>
+                </div>}
                 {showSettings ? <div className="garden-lite-scroll">
                   <section className="garden-lite-card garden-lite-settings-card">
                     <h3>辅助参数</h3>
@@ -284,7 +308,7 @@ jobs:
                 </div> : <div className="garden-lite-scroll">
                   <label className="garden-lite-master garden-lite-card">
                     <div className="garden-lite-master-icon"><Sparkles size={20}/></div>
-                    <div className="garden-lite-master-text"><strong>常驻辅助</strong><small>已启用 {count}/6 项 · {hotkeys.toggleDialogue || 'F9'}</small></div>
+                    <div className="garden-lite-master-text"><strong>常驻辅助</strong><small>已启用 {count}/{ITEMS.length} 项 · {hotkeys.toggleDialogue || 'F9'}</small></div>
                     <input type="checkbox" role="switch" className="peer sr-only" aria-label="常驻辅助总开关" checked={enabled} disabled={!enabled && count === 0} onChange={e => setExplorationEnabled(e.target.checked)}/><SwitchTrack checked={enabled}/>
                   </label>
                   <div className="garden-lite-list">
@@ -294,13 +318,12 @@ jobs:
                     </label>)}
                   </div>
                   <section className="garden-lite-card garden-lite-connection">
-                    <div className="garden-lite-connection-title"><Monitor size={15}/><strong>游戏连接</strong><span className="garden-lite-detect">{windows.length ? '已检测' : '未检测'}</span></div>
-                    <div className="garden-lite-connection-row"><div className="garden-lite-window" title={windows.join('\n') || scanError}>{windows[0] || (scanning ? '正在检测游戏…' : '等待游戏启动')}</div><button type="button" className="garden-lite-icon" disabled={scanning} title="刷新游戏窗口" aria-label="刷新游戏窗口" onClick={() => setScanVersion(v => v + 1)}><RefreshCw size={16}/></button></div>
+                    <div className="garden-lite-connection-row"><Monitor size={15}/><span className="garden-lite-detect" title={windows.length ? '已检测游戏窗口' : '未检测到游戏窗口'}>{windows.length ? '已检测' : '未检测'}</span><div className="garden-lite-window" title={windows.join('\n') || scanError}>{windows[0] || (scanning ? '检测中…' : '等待游戏启动')}</div><button type="button" className="garden-lite-icon" disabled={scanning} title="刷新游戏窗口" aria-label="刷新游戏窗口" onClick={() => setScanVersion(v => v + 1)}><RefreshCw size={14}/></button></div>
                     {scanError && <small className="text-error break-all">{scanError}</small>}
                   </section>
                   {error && <div className="garden-lite-error" role="alert">{error}</div>}
                 </div>}
-                <div className="garden-lite-footer"><span className={'garden-lite-dot ' + (status === 'running' ? 'live' : status === 'error' ? 'error' : '')}/>{getExplorationStatusLabel(status)}<span className="garden-lite-footer-right">{enabled ? '辅助已开启' : '辅助已关闭'}</span></div>
+                <div className="garden-lite-footer"><span className={'garden-lite-dot ' + (status === 'running' ? 'live' : status === 'error' ? 'error' : '')}/>{getExplorationStatusLabel(status)}<button type="button" className="garden-lite-icon garden-lite-footer-right" title={showSettings ? '返回主界面' : '设置'} aria-label={showSettings ? '返回主界面' : '设置'} onClick={() => setShowSettings(v => !v)}>{showSettings ? <ArrowLeft size={14}/> : <Settings size={14}/>}</button></div>
               </div>
             );
           }
@@ -326,7 +349,7 @@ jobs:
       - name: Downloadable EXE
         uses: actions/upload-artifact@v6
         with:
-          name: MaaPetit-Garden-Lite-v0.2.0-Windows-x64
+          name: MaaPetit-Garden-Lite-Compact-v0.2.0-Windows-x64
           path: garden-output/MaaPetit.exe
           if-no-files-found: error
           retention-days: 14
