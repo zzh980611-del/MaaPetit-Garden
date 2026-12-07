@@ -1,4 +1,4 @@
-name: Build MaaPetit Garden GUI
+name: Build MaaPetit Garden Lite GUI
 
 on:
   workflow_dispatch:
@@ -101,18 +101,38 @@ jobs:
           edit('client/src/components/TitleBar.tsx','h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0','garden-titlebar h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0')
           edit('client/src/types/config.ts',"export const defaultAccentColor: AccentColor = 'quece';","export const defaultAccentColor: AccentColor = 'petit';")
           edit('client/src/themes/index.ts',"const DEFAULT_ACCENT: AccentColor = 'quece';","const DEFAULT_ACCENT: AccentColor = 'petit';")
-          edit('client/src/types/config.ts','  width: 1000,\n  height: 618,','  width: 880,\n  height: 600,')
-          p='client/src-tauri/tauri.conf.json'; d=json.loads(read(p)); w=d['app']['windows'][0]; w.update(width=880,height=600); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
+          edit('client/src/types/config.ts','  width: 1000,\n  height: 618,','  width: 400,\n  height: 515,')
+          p='client/src-tauri/tauri.conf.json'; d=json.loads(read(p)); w=d['app']['windows'][0]; w.update(width=400,height=515,minWidth=350,minHeight=380); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
           p='client/src/themes/presets/light.json'; d=json.loads(read(p)); d.update(bg=dict(primary='#FCFAF1',secondary='#FFFDF7',tertiary='#F0EFE3',hover='#E9ECDC',active='#DDE6D1'),text=dict(primary='#34483B',secondary='#4D6353',tertiary='#5B6D60',muted='#6A7768'),border=dict(default='#DADBCB',strong='#AAB9A5'),shadow=dict(sm='0 1px 3px rgb(55 75 53 / 0.07)',md='0 4px 14px rgb(55 75 53 / 0.10)',lg='0 12px 36px rgb(55 75 53 / 0.13)')); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
           p='client/src/themes/presets/accents/petit.json'; d=json.loads(read(p)); d.update(default='#507C54',hover='#406645',secondary='#C29430',light='#E5EEDB'); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
           changes[csspath]=read(csspath)+'\n'+(Path(__file__).parent/'garden.css').read_text(encoding='utf-8')
+          # Lite desktop uses the native exploration service; WebUI fallback stays available.
+          edit(app, "import { BackgroundOverlay } from '@/components/BackgroundOverlay';", "import { BackgroundOverlay } from '@/components/BackgroundOverlay';\nimport { GardenAssist } from '@/components/GardenAssist';")
+          edit(app, '        {/* 顶部标签栏 */}\n        <TabBar />', '        {isTauri() ? <GardenAssist /> : <>\n        {/* 顶部标签栏 */}\n        <TabBar />')
+          edit(app, '        )}\n      </div>\n      {toaster}\n    </div>\n  );\n}', '        )}\n        </>}\n      </div>\n      {toaster}\n    </div>\n  );\n}')
+          edit(app, 'setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (', '!isTauri() && setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (')
+          edit(app, 'const shouldAutoRun = isAutoStart || autoRunOnLaunch;', 'const shouldAutoRun = !isTauri() && (isAutoStart || autoRunOnLaunch);')
+          edit(app, 'if (isValidWindowSize(width, height)) {\n          await setWindowSize(width, height);', 'if (isValidWindowSize(width, height)) {\n          const target = isTauri() && width > 640 ? defaultWindowSize : { width, height };\n          await setWindowSize(target.width, target.height);')
+          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_WIDTH = 800;', 'export const MIN_WINDOW_WIDTH = 350;')
+          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_HEIGHT = 500;', 'export const MIN_WINDOW_HEIGHT = 380;')
+          exp='client/src/types/exploration.ts'
+          edit(exp, 'export type ExplorationSettings = Record<ExplorationFeature, boolean>;', """export type ExplorationSettings = Record<ExplorationFeature, boolean>;
+          export function isGardenFeature(key: ExplorationFeature): boolean {
+            return ['AssistDialogue','AssistAutoJump','AssistAutoEat','AssistFishing','AssistRhythm','AssistCooking'].includes(key);
+          }""")
+          edit(exp, 'return [key, value];', 'return [key, isGardenFeature(key) && value];')
+          store='client/src/stores/appStore.ts'
+          edit(store, "import { normalizeExplorationSettings } from '@/types/exploration';", "import { normalizeExplorationSettings, isGardenFeature } from '@/types/exploration';")
+          edit(store, 'explorationSettings: { ...state.explorationSettings, [key]: enabled },', 'explorationSettings: { ...state.explorationSettings, [key]: isGardenFeature(key) && enabled },')
+          new_component=Path(__file__).parent/'GardenAssist.tsx'
           # Validate all anchors and calculate every modification before writing anything.
           backup=root/'.garden-ui-backup'
           if backup.exists(): raise SystemExit('Backup folder already exists. Restore or use a fresh source tree.')
           for p in changes:
               dest=backup/p; dest.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(root/p,dest)
           for p,s in changes.items(): (root/p).write_text(s,encoding='utf-8')
-          print(f'Applied {len(changes)} GUI files. Original files: {backup}')
+          (root/'client/src/components/GardenAssist.tsx').write_text(new_component.read_text(encoding='utf-8-sig'),encoding='utf-8')
+          print(f'Applied {len(changes)+1} GUI files. Original files: {backup}')
           '@ | Set-Content -LiteralPath .garden-patch/apply_ui.py -Encoding utf8
           @'
           /* petit-garden-ui-v1 | presentation only */
@@ -150,7 +170,141 @@ jobs:
           html:not(.dark) .garden-toolbar [data-role="start-stop-button"].bg-accent:not(:disabled):hover { background:#E8C056; }
           .garden-toolbar button:focus-visible, .garden-disclosure > summary:focus-visible, .garden-layout-switch:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
           @media(max-width:600px){ .garden-toolbar [data-role="start-stop-button"] { min-width:0; } .garden-scroll { padding:8px; } }
+          /* Garden Lite desktop */
+          .garden-lite{font-size:13px;background:var(--color-bg-primary)}
+          .garden-lite-top{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid var(--color-border);flex-shrink:0}
+          html:not(.dark) .garden-lite-top{background:linear-gradient(105deg,#E1F1F7,#E7EFD5)}
+          .garden-lite-brand{display:flex;align-items:center;gap:7px;font-size:16px;font-weight:750}
+          .garden-lite-brand svg{color:#B58B30}.garden-lite-brand small{font-size:10px;font-weight:500;color:var(--color-text-secondary)}
+          .garden-lite-icon{display:grid;place-items:center;flex-shrink:0;width:30px;height:30px;border:1px solid var(--color-border);border-radius:8px;background:var(--color-bg-secondary);color:var(--color-text-secondary);cursor:pointer}
+          .garden-lite-icon:hover:not(:disabled){background:var(--color-bg-hover)}.garden-lite-icon:disabled{opacity:.55}
+          .garden-lite-scroll{flex:1;min-height:0;overflow-y:auto;padding:9px 11px;display:flex;flex-direction:column;gap:8px}
+          .garden-lite-card{background:var(--color-bg-secondary);border:1px solid var(--color-border);border-radius:9px;flex-shrink:0}
+          .garden-lite-master{display:flex;align-items:center;gap:9px;min-height:49px;padding:7px 10px;cursor:pointer;background:var(--color-accent-light);border-color:var(--color-border-strong)}
+          .garden-lite-master-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;color:var(--color-accent);background:var(--color-bg-secondary)}
+          .garden-lite-master-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.garden-lite-master-text strong{font-size:14px}.garden-lite-master-text small{font-size:11px;color:var(--color-text-secondary)}
+          .garden-lite-list{display:flex;flex-direction:column;gap:5px;flex-shrink:0}
+          .garden-lite-row{display:flex;align-items:center;gap:9px;padding:5px 10px;min-height:34px;cursor:pointer}.garden-lite-row:hover{border-color:var(--color-border-strong)}
+          .garden-lite-label{flex:1;min-width:0;font-weight:550}.garden-lite-feature-icon{display:grid;place-items:center;width:24px;height:24px;border-radius:7px;flex-shrink:0;background:var(--color-bg-tertiary);color:var(--color-accent)}
+          html:not(.dark) .garden-lite-feature-icon.blue{background:#DEEDF4;color:#487B96}html:not(.dark) .garden-lite-feature-icon.gold{background:#F6EAC9;color:#8B6B2D}html:not(.dark) .garden-lite-feature-icon.green{background:#DCEBDE;color:#507C54}html:not(.dark) .garden-lite-feature-icon.purple{background:#EAE2F2;color:#795F99}html:not(.dark) .garden-lite-feature-icon.peach{background:#F4E4D6;color:#9A6747}
+          .garden-lite-connection{padding:8px 10px;display:flex;flex-direction:column;gap:7px}.garden-lite-connection-title{display:flex;align-items:center;gap:6px;color:var(--color-text-secondary);font-size:12px}.garden-lite-detect{margin-left:auto;font-size:11px}.garden-lite-connection-row{display:flex;gap:6px;align-items:center}.garden-lite-window{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--color-bg-tertiary);border:1px solid var(--color-border);border-radius:8px;padding:6px 9px;line-height:16px}
+          .garden-lite-footer{flex-shrink:0;display:flex;align-items:center;gap:6px;border-top:1px solid var(--color-border);padding:6px 12px;font-size:11px;color:var(--color-text-secondary)}.garden-lite-footer-right{margin-left:auto}.garden-lite-dot{width:7px;height:7px;border-radius:50%;background:var(--color-text-muted)}.garden-lite-dot.live{background:var(--color-success)}.garden-lite-dot.error{background:var(--color-error)}.garden-lite-error{font-size:11px;color:var(--color-error);overflow-wrap:anywhere}
+          .garden-lite-settings-card{padding:10px;display:flex;flex-direction:column;gap:8px}.garden-lite-settings-card h3{font-weight:700;font-size:13px}.garden-lite-option{border-top:1px solid var(--color-border);padding-top:7px}.garden-lite-setting-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}.garden-lite-theme{display:flex;gap:3px}.garden-lite-theme button{border:1px solid var(--color-border);border-radius:6px;padding:4px 6px}.garden-lite-theme button[aria-pressed=true]{background:var(--color-accent-light);color:var(--color-accent)}
+          .garden-lite-hotkeys .grid > div:has(.lucide-play),.garden-lite-hotkeys .grid > div:has(.lucide-stop-circle){display:none}.garden-lite-log-toggle{display:flex;justify-content:space-between;padding:8px 10px;background:var(--color-bg-secondary);border:1px solid var(--color-border);border-radius:9px}.garden-lite-log{height:220px;flex-shrink:0}.garden-lite-log #logs-panel{height:100%}
           '@ | Set-Content -LiteralPath .garden-patch/garden.css -Encoding utf8
+          @'
+          import { useEffect, useState } from 'react';
+          import { useTranslation } from 'react-i18next';
+          import { ArrowLeft, ChevronUp, CookingPot, Fish, MessageSquareMore, Music, RefreshCw, Settings, Sparkles, Utensils, Monitor, Moon, Sun } from 'lucide-react';
+          import { useAppStore } from '@/stores/appStore';
+          import { getExplorationStatusLabel, setExplorationEnabled, useExplorationStore } from '@/services/explorationService';
+          import { EXPLORATION_INSTANCE_ID, type ExplorationFeature } from '@/types/exploration';
+          import { maaService } from '@/services';
+          import { getDesktopWindowFilters } from '@/utils/controller';
+          import { SwitchTrack } from './ui/SwitchTrack';
+          import { OptionEditor } from './OptionEditor';
+          import { HotkeySection } from './settings/HotkeySection';
+          import { LogsPanel } from './LogsPanel';
+          import { SwitchButton } from './FormControls';
+          
+          const ITEMS = [
+            { key: 'AssistDialogue', icon: MessageSquareMore, tone: 'blue' },
+            { key: 'AssistAutoJump', icon: ChevronUp, tone: 'blue' },
+            { key: 'AssistAutoEat', icon: Utensils, tone: 'gold' },
+            { key: 'AssistFishing', icon: Fish, tone: 'green' },
+            { key: 'AssistRhythm', icon: Music, tone: 'purple' },
+            { key: 'AssistCooking', icon: CookingPot, tone: 'peach' },
+          ] as const;
+          const OPTIONS = ['GameKey_Skip', 'AssistDialogueChoice', 'AssistDialogueChoiceSkipNpc', 'AssistDialogueChoiceBlacklist', 'FocusLostBehavior', 'GameDisplayProfile'];
+          
+          export function GardenAssist() {
+            const { t } = useTranslation();
+            const settings = useAppStore(s => s.explorationSettings);
+            const hotkeys = useAppStore(s => s.hotkeys);
+            const pi = useAppStore(s => s.projectInterface);
+            const minimizeToTray = useAppStore(s => s.minimizeToTray);
+            const theme = useAppStore(s => s.theme);
+            const { enabled, status, error } = useExplorationStore();
+            const [showSettings, setShowSettings] = useState(false);
+            const [showLogs, setShowLogs] = useState(false);
+            const [windows, setWindows] = useState<string[]>([]);
+            const [scanError, setScanError] = useState('');
+            const [scanVersion, setScanVersion] = useState(0);
+            const [scanning, setScanning] = useState(false);
+            const count = ITEMS.filter(item => settings[item.key]).length;
+            useEffect(() => {
+              let disposed = false;
+              let busy = false;
+              const scan = async () => {
+                if (busy || disposed) return;
+                const controller = pi?.controller.find(item => item.type === 'Win32');
+                if (!controller) return;
+                busy = true;
+                setScanning(true);
+                try {
+                  const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
+                  const matches = await maaService.findWin32Windows(classRegex, titleRegex, true);
+                  if (!disposed) { setWindows(matches.map(w => w.window_name || w.class_name)); setScanError(''); }
+                } catch (e) {
+                  if (!disposed) { setWindows([]); setScanError(String(e)); }
+                } finally {
+                  busy = false;
+                  if (!disposed) setScanning(false);
+                }
+              };
+              void scan();
+              const timer = window.setInterval(() => void scan(), 2500);
+              return () => { disposed = true; window.clearInterval(timer); };
+            }, [pi, scanVersion]);
+            const toggle = (key: ExplorationFeature, value: boolean) => {
+              const store = useAppStore.getState();
+              store.setExplorationFeature(key, value);
+              if (useExplorationStore.getState().enabled && !ITEMS.some(item => useAppStore.getState().explorationSettings[item.key])) setExplorationEnabled(false);
+            };
+            return (
+              <div className="garden-lite flex flex-col flex-1 min-h-0">
+                <div className="garden-lite-top">
+                  <div className="garden-lite-brand"><Sparkles size={19}/><span>{showSettings ? '辅助设置' : 'MaaPetit'}</span>{!showSettings && <small>v0.2.0</small>}</div>
+                  <button type="button" className="garden-lite-icon" title={showSettings ? '返回' : '设置'} aria-label={showSettings ? '返回' : '设置'} onClick={() => setShowSettings(!showSettings)}>{showSettings ? <ArrowLeft size={18}/> : <Settings size={18}/>}</button>
+                </div>
+                {showSettings ? <div className="garden-lite-scroll">
+                  <section className="garden-lite-card garden-lite-settings-card">
+                    <h3>辅助参数</h3>
+                    {OPTIONS.filter(key => !!pi?.option?.[key]).map(key => <div key={key} className="garden-lite-option"><OptionEditor optionKey={key} globalScope /></div>)}
+                  </section>
+                  <section className="garden-lite-card garden-lite-settings-card garden-lite-hotkeys"><HotkeySection /></section>
+                  <section className="garden-lite-card garden-lite-settings-card">
+                    <h3>运行与外观</h3>
+                    <div className="garden-lite-setting-row"><span>关闭窗口时最小化到托盘</span><SwitchButton value={minimizeToTray} onChange={v => { void useAppStore.getState().setMinimizeToTray(v); }}/></div>
+                    <div className="garden-lite-setting-row"><span>界面主题</span><div className="garden-lite-theme"><button type="button" title="浅色" aria-pressed={theme === 'light'} onClick={() => useAppStore.getState().setTheme('light')}><Sun size={16}/></button><button type="button" title="深色" aria-pressed={theme === 'dark'} onClick={() => useAppStore.getState().setTheme('dark')}><Moon size={16}/></button><button type="button" aria-pressed={theme === 'system'} onClick={() => useAppStore.getState().setTheme('system')}>系统</button></div></div>
+                    <div className="garden-lite-setting-row"><span>资源</span><span>{pi?.resource[0]?.name === 'default' ? '默认资源（简体中文）' : pi?.resource[0]?.name || '—'}</span></div>
+                  </section>
+                  <button type="button" className="garden-lite-log-toggle" onClick={() => setShowLogs(!showLogs)} aria-expanded={showLogs}>运行日志 <span>{showLogs ? '−' : '+'}</span></button>
+                  {showLogs && <div className="garden-lite-log"><LogsPanel instanceId={EXPLORATION_INSTANCE_ID}/></div>}
+                </div> : <div className="garden-lite-scroll">
+                  <label className="garden-lite-master garden-lite-card">
+                    <div className="garden-lite-master-icon"><Sparkles size={20}/></div>
+                    <div className="garden-lite-master-text"><strong>常驻辅助</strong><small>已启用 {count}/6 项 · {hotkeys.toggleDialogue || 'F9'}</small></div>
+                    <input type="checkbox" role="switch" className="peer sr-only" aria-label="常驻辅助总开关" checked={enabled} disabled={!enabled && count === 0} onChange={e => setExplorationEnabled(e.target.checked)}/><SwitchTrack checked={enabled}/>
+                  </label>
+                  <div className="garden-lite-list">
+                    {ITEMS.map(({ key, icon: Icon, tone }) => <label key={key} className="garden-lite-row garden-lite-card" title={t('residentAssist.features.' + key + '.hint')}>
+                      <span className={'garden-lite-feature-icon ' + tone}><Icon size={15}/></span><span className="garden-lite-label">{t('residentAssist.features.' + key + '.label')}</span>
+                      <input type="checkbox" role="switch" className="peer sr-only" aria-label={t('residentAssist.features.' + key + '.label')} checked={settings[key]} onChange={e => toggle(key, e.target.checked)}/><SwitchTrack checked={settings[key]} compact/>
+                    </label>)}
+                  </div>
+                  <section className="garden-lite-card garden-lite-connection">
+                    <div className="garden-lite-connection-title"><Monitor size={15}/><strong>游戏连接</strong><span className="garden-lite-detect">{windows.length ? '已检测' : '未检测'}</span></div>
+                    <div className="garden-lite-connection-row"><div className="garden-lite-window" title={windows.join('\n') || scanError}>{windows[0] || (scanning ? '正在检测游戏…' : '等待游戏启动')}</div><button type="button" className="garden-lite-icon" disabled={scanning} title="刷新游戏窗口" aria-label="刷新游戏窗口" onClick={() => setScanVersion(v => v + 1)}><RefreshCw size={16}/></button></div>
+                    {scanError && <small className="text-error break-all">{scanError}</small>}
+                  </section>
+                  {error && <div className="garden-lite-error" role="alert">{error}</div>}
+                </div>}
+                <div className="garden-lite-footer"><span className={'garden-lite-dot ' + (status === 'running' ? 'live' : status === 'error' ? 'error' : '')}/>{getExplorationStatusLabel(status)}<span className="garden-lite-footer-right">{enabled ? '辅助已开启' : '辅助已关闭'}</span></div>
+              </div>
+            );
+          }
+          '@ | Set-Content -LiteralPath .garden-patch/GardenAssist.tsx -Encoding utf8
           python .garden-patch/apply_ui.py .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install pinned Rust toolchain
@@ -172,7 +326,7 @@ jobs:
       - name: Downloadable EXE
         uses: actions/upload-artifact@v6
         with:
-          name: MaaPetit-Garden-v0.2.0-Windows-x64
+          name: MaaPetit-Garden-Lite-v0.2.0-Windows-x64
           path: garden-output/MaaPetit.exe
           if-no-files-found: error
           retention-days: 14
