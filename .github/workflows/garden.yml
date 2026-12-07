@@ -1,0 +1,178 @@
+name: Build MaaPetit Garden GUI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Checkout MaaPetit v0.2.0 (pinned source)
+        uses: actions/checkout@v6
+        with:
+          repository: architect9331/MaaPetit
+          ref: 19ed479d5e8fd026580a2968b1486bfa85d63c96
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12.10'
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - name: Apply Garden GUI patch
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path .garden-patch -Force | Out-Null
+          @'
+          from pathlib import Path
+          import json, sys, shutil
+
+          MARK = 'petit-garden-ui-v1'
+
+          def replace_one(s, a, b, name):
+              if s.count(a) != 1:
+                  raise ValueError(f'{name}: expected one source anchor, found {s.count(a)}. Use the unmodified v0.2.0 tag.')
+              return s.replace(a,b,1)
+
+          root = Path(sys.argv[1] if len(sys.argv)>1 else 'MaaPetit-0.2.0').resolve()
+          client = root/'client'
+          if json.loads((client/'package.json').read_text(encoding='utf-8'))['version'] != '2.7.1-maapetit.17':
+              raise SystemExit('Unsupported client version; use MaaPetit v0.2.0.')
+          changes = {}
+          def read(p): return (root/p).read_text(encoding='utf-8')
+          def edit(p, a, b):
+              changes[p] = replace_one(changes.get(p, read(p)),a,b,p)
+
+          csspath='client/src/maapetit.css'
+          if MARK in read(csspath):
+              print('Garden UI is already applied.'); sys.exit(0)
+          app='client/src/App.tsx'
+          edit(app, '  const isMobile = useIsMobile();', '  const isMobile = useIsMobile();\n  const [compactDesktop, setCompactDesktop] = useState(true);')
+          edit(app, '        {isMobile ? (\n          /* 移动端竖屏布局：单列纵向堆叠 */', '''        {!isMobile && (
+                    <div className="garden-layout-bar">
+                      <span className="garden-brand"><span aria-hidden="true">✦</span> MaaPetit <small>v0.2.0</small></span>
+                      <button type="button" className="garden-layout-switch" onClick={() => setCompactDesktop(v => !v)}
+                        aria-pressed={compactDesktop}>
+                        {compactDesktop ? t('garden.split', '分栏视图') : t('garden.compact', '紧凑视图')}
+                      </button>
+                    </div>
+                  )}
+                  {isMobile || compactDesktop ? (
+                    /* 移动端与紧凑桌面布局 */''')
+          a='''          <div key="main-view-mobile" className="flex-1 flex flex-col min-h-0 overflow-hidden">'''
+          b='''          <div key="main-view-mobile" className="garden-main flex-1 flex flex-col min-h-0 overflow-hidden">'''
+          edit(app,a,b)
+          start='''            {/* 可滚动主内容区 */}'''
+          end='''        ) : (
+                    /* 桌面端横向分栏布局 */'''
+          s=changes[app]; i=s.index(start); j=s.index(end,i)
+          s=s[:i]+'''            <div className="garden-scroll flex-1 min-h-0 overflow-y-auto">
+                        <details className="garden-disclosure" open={!onboardingCompleted}>
+                          <summary>{t('garden.connectionTools', '游戏连接与辅助功能')}</summary>
+                          <div className="garden-tools p-2 space-y-2">
+                            <AccountStatusActions />
+                            <ConnectionPanel />
+                          </div>
+                        </details>
+                        <div className="garden-section-heading">{t('garden.tasks', '任务管理')}</div>
+                        <TaskList />
+                        <div className="grid transition-[grid-template-rows] duration-150 ease-out"
+                          style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}>
+                          <div className="overflow-hidden min-h-0"><AddTaskPanel /></div>
+                        </div>
+                        <details className="garden-disclosure garden-logs">
+                          <summary><ScrollText className="w-4 h-4" />{t('logs.title')}</summary>
+                          <div className="garden-log-body"><LogsPanel /></div>
+                        </details>
+                      </div>
+                      <Toolbar showAddPanel={showAddTaskPanel}
+                        onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)} />
+                    </div>
+          '''+s[j:]; changes[app]=s
+          # Keep the original drag, task checkbox (including run-once state), options and callbacks.
+          edit('client/src/components/TaskItem.tsx','group bg-bg-secondary rounded-xl border border-border transition-shadow relative overflow-hidden','garden-task group bg-bg-secondary rounded-xl border border-border transition-shadow relative overflow-hidden')
+          edit('client/src/components/TaskItem.tsx','<div className="flex items-center gap-2 p-3">','<div className="garden-task-head flex items-center gap-2 p-3">')
+          edit('client/src/components/Toolbar.tsx','flex items-center justify-between px-3 py-2 bg-bg-secondary border-t border-border','garden-toolbar flex items-center justify-between px-3 py-2 bg-bg-secondary border-t border-border')
+          edit('client/src/components/TabBar.tsx','flex shrink-0 items-center h-12 bg-bg-secondary border-b border-border select-none','garden-tabs flex shrink-0 items-center h-12 bg-bg-secondary border-b border-border select-none')
+          edit('client/src/components/TitleBar.tsx','h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0','garden-titlebar h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0')
+          edit('client/src/types/config.ts',"export const defaultAccentColor: AccentColor = 'quece';","export const defaultAccentColor: AccentColor = 'petit';")
+          edit('client/src/themes/index.ts',"const DEFAULT_ACCENT: AccentColor = 'quece';","const DEFAULT_ACCENT: AccentColor = 'petit';")
+          edit('client/src/types/config.ts','  width: 1000,\n  height: 618,','  width: 880,\n  height: 600,')
+          p='client/src-tauri/tauri.conf.json'; d=json.loads(read(p)); w=d['app']['windows'][0]; w.update(width=880,height=600); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
+          p='client/src/themes/presets/light.json'; d=json.loads(read(p)); d.update(bg=dict(primary='#FCFAF1',secondary='#FFFDF7',tertiary='#F0EFE3',hover='#E9ECDC',active='#DDE6D1'),text=dict(primary='#34483B',secondary='#4D6353',tertiary='#5B6D60',muted='#6A7768'),border=dict(default='#DADBCB',strong='#AAB9A5'),shadow=dict(sm='0 1px 3px rgb(55 75 53 / 0.07)',md='0 4px 14px rgb(55 75 53 / 0.10)',lg='0 12px 36px rgb(55 75 53 / 0.13)')); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
+          p='client/src/themes/presets/accents/petit.json'; d=json.loads(read(p)); d.update(default='#507C54',hover='#406645',secondary='#C29430',light='#E5EEDB'); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
+          changes[csspath]=read(csspath)+'\n'+(Path(__file__).parent/'garden.css').read_text(encoding='utf-8')
+          # Validate all anchors and calculate every modification before writing anything.
+          backup=root/'.garden-ui-backup'
+          if backup.exists(): raise SystemExit('Backup folder already exists. Restore or use a fresh source tree.')
+          for p in changes:
+              dest=backup/p; dest.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(root/p,dest)
+          for p,s in changes.items(): (root/p).write_text(s,encoding='utf-8')
+          print(f'Applied {len(changes)} GUI files. Original files: {backup}')
+          '@ | Set-Content -LiteralPath .garden-patch/apply_ui.py -Encoding utf8
+          @'
+          /* petit-garden-ui-v1 | presentation only */
+          :root { --radius-lg: .65rem; --radius-xl: .85rem; }
+          .garden-layout-bar { display:flex; flex-shrink:0; align-items:center; justify-content:space-between; padding:8px 14px; border-bottom:1px solid var(--color-border); background:var(--color-bg-secondary); }
+          html:not(.dark) .garden-layout-bar, html:not(.dark) .garden-titlebar { background:linear-gradient(105deg,#E1F1F7,#E7EFD5); }
+          .garden-brand { font-size:17px; font-weight:750; color:var(--color-text-primary); display:flex; gap:7px; align-items:center; }
+          .garden-brand > span { color:#B58B30; font-size:21px; }
+          .garden-brand small { font-size:10px; font-weight:500; color:var(--color-text-secondary); }
+          .garden-layout-switch { font-size:12px; padding:5px 10px; border:1px solid var(--color-border-strong); border-radius:8px; background:var(--color-bg-secondary); color:var(--color-text-secondary); }
+          .garden-layout-switch:hover { background:var(--color-bg-hover); }
+          .garden-tabs { border-bottom:1px solid var(--color-border); }
+          .garden-tabs #tab-bar-area { gap:4px; padding:4px 6px; }
+          .garden-tabs #tab-bar-area > .group { border:1px solid var(--color-border); border-radius:8px; }
+          .garden-scroll { padding:10px 12px 12px; }
+          .garden-disclosure { border:1px solid var(--color-border); background:var(--color-bg-secondary); border-radius:11px; margin-bottom:9px; }
+          .garden-disclosure > summary { display:flex; align-items:center; gap:8px; list-style:none; cursor:pointer; font-size:13px; font-weight:650; padding:10px 12px; color:var(--color-text-primary); }
+          .garden-disclosure > summary::-webkit-details-marker { display:none; }
+          .garden-disclosure > summary::after { content:'›'; margin-left:auto; font-size:18px; line-height:1; color:var(--color-text-secondary); transform:rotate(90deg); }
+          .garden-disclosure[open] > summary::after { transform:rotate(-90deg); }
+          .garden-disclosure[open] > summary { border-bottom:1px solid var(--color-border); }
+          .garden-section-heading { padding:4px 3px; font-size:13px; font-weight:700; color:var(--color-text-primary); }
+          .garden-main .garden-scroll > .flex-1 { padding:6px 0 10px; overflow:visible; }
+          .garden-task { box-shadow:0 1px 3px rgb(60 75 55 / .06); border-color:var(--color-border-strong); }
+          .garden-task:hover { border-color:var(--color-accent); }
+          .garden-task-head { padding:8px 10px; min-height:40px; }
+          .garden-task-head .lucide-grip-vertical { opacity:.7; }
+          .garden-main .garden-logs { margin-top:6px; margin-bottom:0; }
+          .garden-log-body { padding:8px; }
+          .garden-log-body #logs-panel { height:245px; min-height:245px; flex:none; }
+          .garden-toolbar { flex-shrink:0; gap:8px; padding:9px 12px; }
+          .garden-toolbar #add-task-button { border:1px dashed var(--color-border-strong); }
+          .garden-toolbar [data-role="start-stop-button"] { min-width:120px; justify-content:center; border-radius:9px; }
+          html:not(.dark) .garden-toolbar [data-role="start-stop-button"].bg-accent:not(:disabled) { background:#F0CD66; color:#59491F; border:1px solid #DAB854; }
+          html:not(.dark) .garden-toolbar [data-role="start-stop-button"].bg-accent:not(:disabled):hover { background:#E8C056; }
+          .garden-toolbar button:focus-visible, .garden-disclosure > summary:focus-visible, .garden-layout-switch:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
+          @media(max-width:600px){ .garden-toolbar [data-role="start-stop-button"] { min-width:0; } .garden-scroll { padding:8px; } }
+          '@ | Set-Content -LiteralPath .garden-patch/garden.css -Encoding utf8
+          python .garden-patch/apply_ui.py .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: rustup show
+      - name: Build Windows executable with upstream build script
+        shell: pwsh
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: ./scripts/build.ps1 -Action Build
+      - name: Prepare replacement executable
+        shell: pwsh
+        run: |
+          $source = 'client/src-tauri/target/release/mxu.exe'
+          if (-not (Test-Path -LiteralPath $source)) { throw 'Compiled EXE not found' }
+          New-Item -ItemType Directory -Path garden-output -Force | Out-Null
+          Copy-Item -LiteralPath $source -Destination garden-output/MaaPetit.exe
+          Get-FileHash -LiteralPath garden-output/MaaPetit.exe -Algorithm SHA256
+      - name: Downloadable EXE
+        uses: actions/upload-artifact@v6
+        with:
+          name: MaaPetit-Garden-v0.2.0-Windows-x64
+          path: garden-output/MaaPetit.exe
+          if-no-files-found: error
+          retention-days: 14
