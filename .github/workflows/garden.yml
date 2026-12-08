@@ -125,6 +125,17 @@ jobs:
           edit(store, "import { normalizeExplorationSettings } from '@/types/exploration';", "import { normalizeExplorationSettings, isGardenFeature } from '@/types/exploration';")
           edit(store, 'explorationSettings: { ...state.explorationSettings, [key]: enabled },', 'explorationSettings: { ...state.explorationSettings, [key]: isGardenFeature(key) && enabled },')
           new_component=Path(__file__).parent/'GardenAssist.tsx'
+          # Prevent official releases from replacing the custom executable.
+          svc='client/src/services/updateService.ts'
+          edit(app, "const log = loggers.app;", "const log = loggers.app;\n// A custom desktop binary must never install an unmodified upstream package.\nconst gardenOfficialUpdatesEnabled = (): boolean => false;")
+          edit(app, "const tryAutoInstallUpdate = useCallback(() => {\n    const state", "const tryAutoInstallUpdate = useCallback(() => {\n    if (!gardenOfficialUpdatesEnabled()) return;\n    const state")
+          edit(app, "const checkAutomaticUpdate = useCallback(async (background = false) => {\n    const state", "const checkAutomaticUpdate = useCallback(async (background = false) => {\n    if (!gardenOfficialUpdatesEnabled()) return;\n    const state")
+          edit(app, "const updateCompleteInfo = consumeUpdateCompleteInfo();", "const completedOfficialUpdate = consumeUpdateCompleteInfo();\n      if (!gardenOfficialUpdatesEnabled()) clearPendingUpdateInfo();\n      const updateCompleteInfo = gardenOfficialUpdatesEnabled() ? completedOfficialUpdate : null;")
+          edit(app, "if (!isDebugVersion(result.interface.version)) {\n        const pendingUpdate", "if (gardenOfficialUpdatesEnabled() && !isDebugVersion(result.interface.version)) {\n        const pendingUpdate")
+          edit(svc, "export async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {", "const gardenOfficialUpdatesEnabled = (): boolean => false;\n\nexport async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return null;")
+          edit(svc, "): Promise<UpdateInfo | null> {\n  // 正在下载时不允许检查更新", "): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return null;\n  // 正在下载时不允许检查更新")
+          edit(svc, "): Promise<DownloadUpdateResult> {\n  // 已经在下载中", "): Promise<DownloadUpdateResult> {\n  if (!gardenOfficialUpdatesEnabled()) return { success: false };\n  // 已经在下载中")
+          edit(svc, "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {", "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {\n  if (!gardenOfficialUpdatesEnabled()) { log.warn('Garden Lite: upstream package installation disabled'); return false; }")
           # Validate all anchors and calculate every modification before writing anything.
           backup=root/'.garden-ui-backup'
           if backup.exists(): raise SystemExit('Backup folder already exists. Restore or use a fresh source tree.')
@@ -369,7 +380,7 @@ jobs:
       - name: Downloadable EXE
         uses: actions/upload-artifact@v6
         with:
-          name: MaaPetit-Garden-Lite-Compact-v3-Windows-x64
+          name: MaaPetit-Garden-Lite-Compact-v3-NoAutoUpdate-Windows-x64
           path: garden-output/MaaPetit.exe
           if-no-files-found: error
           retention-days: 14
