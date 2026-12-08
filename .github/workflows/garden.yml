@@ -288,10 +288,18 @@ jobs:
             const [scanning, setScanning] = useState(false);
             const count = ITEMS.filter(item => settings[item.key]).length;
             useEffect(() => {
+              // The native exploration service owns window discovery while enabled.
+              // Do not enumerate desktop windows or mutate the shared discovery cache in parallel.
+              if (enabled) {
+                setScanning(false);
+                setScanError('');
+                setWindows([]);
+                return;
+              }
               let disposed = false;
               let busy = false;
               const scan = async () => {
-                if (busy || disposed) return;
+                if (busy || disposed || useExplorationStore.getState().enabled) return;
                 const controller = pi?.controller.find(item => item.type === 'Win32');
                 if (!controller) return;
                 busy = true;
@@ -308,9 +316,13 @@ jobs:
                 }
               };
               void scan();
-              const timer = window.setInterval(() => void scan(), 2500);
+              const timer = window.setInterval(() => void scan(), 8000);
               return () => { disposed = true; window.clearInterval(timer); };
-            }, [pi, scanVersion]);
+            }, [pi, scanVersion, enabled]);
+            const windowDetected = enabled ? status === 'running' : windows.length > 0;
+            const windowLabel = enabled
+              ? (status === 'running' ? '星布谷地' : status === 'starting' ? '正在连接…' : status === 'waiting' ? '等待游戏启动' : getExplorationStatusLabel(status))
+              : windows[0] || (scanning ? '检测中…' : '等待游戏启动');
             const toggle = (key: ExplorationFeature, value: boolean) => {
               const store = useAppStore.getState();
               store.setExplorationFeature(key, value);
@@ -349,7 +361,7 @@ jobs:
                     </label>)}
                   </div>
                   <section className="garden-lite-card garden-lite-connection">
-                    <div className="garden-lite-connection-row"><Monitor size={15}/><span className="garden-lite-detect" title={windows.length ? '已检测游戏窗口' : '未检测到游戏窗口'}>游戏连接</span><div className="garden-lite-window" title={windows.join('\n') || scanError}>{windows[0] || (scanning ? '检测中…' : '等待游戏启动')}</div><button type="button" className="garden-lite-icon" disabled={scanning} title="刷新游戏窗口" aria-label="刷新游戏窗口" onClick={() => setScanVersion(v => v + 1)}><RefreshCw size={14}/></button></div>
+                    <div className="garden-lite-connection-row"><Monitor size={15}/><span className="garden-lite-detect" title={windowDetected ? '已检测游戏窗口' : '尚未确认游戏连接'}>游戏连接</span><div className="garden-lite-window" title={windows.join('\n') || scanError}>{windowLabel}</div><button type="button" className="garden-lite-icon" disabled={enabled || scanning} title={enabled ? '运行期间由辅助引擎自动连接' : '刷新游戏窗口'} aria-label="刷新游戏窗口" onClick={() => setScanVersion(v => v + 1)}><RefreshCw size={14}/></button></div>
                     {scanError && <small className="text-error break-all">{scanError}</small>}
                   </section>
                   {error && <div className="garden-lite-error" role="alert">{error}</div>}
@@ -380,7 +392,7 @@ jobs:
       - name: Downloadable EXE
         uses: actions/upload-artifact@v6
         with:
-          name: MaaPetit-Garden-Lite-Compact-v3-NoAutoUpdate-Windows-x64
+          name: MaaPetit-Garden-Lite-Compact-v4-Windows-x64
           path: garden-output/MaaPetit.exe
           if-no-files-found: error
           retention-days: 14
