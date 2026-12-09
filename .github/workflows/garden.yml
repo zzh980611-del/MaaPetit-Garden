@@ -11,11 +11,11 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
-      - name: Checkout MaaPetit v0.2.0 (pinned source)
+      - name: Checkout MaaPetit v0.2.4 (pinned source)
         uses: actions/checkout@v6
         with:
           repository: architect9331/MaaPetit
-          ref: 19ed479d5e8fd026580a2968b1486bfa85d63c96
+          ref: 4318d974628dfd8418093f3905ab9ac37e0af63d
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -35,13 +35,13 @@ jobs:
 
           def replace_one(s, a, b, name):
               if s.count(a) != 1:
-                  raise ValueError(f'{name}: expected one source anchor, found {s.count(a)}. Use the unmodified v0.2.0 tag.')
+                  raise ValueError(f'{name}: expected one source anchor, found {s.count(a)}. Use the unmodified v0.2.4 tag.')
               return s.replace(a,b,1)
 
-          root = Path(sys.argv[1] if len(sys.argv)>1 else 'MaaPetit-0.2.0').resolve()
+          root = Path(sys.argv[1] if len(sys.argv)>1 else 'MaaPetit-0.2.4').resolve()
           client = root/'client'
-          if json.loads((client/'package.json').read_text(encoding='utf-8'))['version'] != '2.7.1-maapetit.17':
-              raise SystemExit('Unsupported client version; use MaaPetit v0.2.0.')
+          if json.loads((client/'package.json').read_text(encoding='utf-8'))['version'] != '2.7.1-maapetit.21':
+              raise SystemExit('Unsupported client version; use MaaPetit v0.2.4.')
           changes = {}
           def read(p): return (root/p).read_text(encoding='utf-8')
           def edit(p, a, b):
@@ -51,53 +51,7 @@ jobs:
           if MARK in read(csspath):
               print('Garden UI is already applied.'); sys.exit(0)
           app='client/src/App.tsx'
-          edit(app, '  const isMobile = useIsMobile();', '  const isMobile = useIsMobile();\n  const [compactDesktop, setCompactDesktop] = useState(true);')
-          edit(app, '        {isMobile ? (\n          /* 移动端竖屏布局：单列纵向堆叠 */', '''        {!isMobile && (
-                    <div className="garden-layout-bar">
-                      <span className="garden-brand"><span aria-hidden="true">✦</span> MaaPetit <small>v0.2.0</small></span>
-                      <button type="button" className="garden-layout-switch" onClick={() => setCompactDesktop(v => !v)}
-                        aria-pressed={compactDesktop}>
-                        {compactDesktop ? t('garden.split', '分栏视图') : t('garden.compact', '紧凑视图')}
-                      </button>
-                    </div>
-                  )}
-                  {isMobile || compactDesktop ? (
-                    /* 移动端与紧凑桌面布局 */''')
-          a='''          <div key="main-view-mobile" className="flex-1 flex flex-col min-h-0 overflow-hidden">'''
-          b='''          <div key="main-view-mobile" className="garden-main flex-1 flex flex-col min-h-0 overflow-hidden">'''
-          edit(app,a,b)
-          start='''            {/* 可滚动主内容区 */}'''
-          end='''        ) : (
-                    /* 桌面端横向分栏布局 */'''
-          s=changes[app]; i=s.index(start); j=s.index(end,i)
-          s=s[:i]+'''            <div className="garden-scroll flex-1 min-h-0 overflow-y-auto">
-                        <details className="garden-disclosure" open={!onboardingCompleted}>
-                          <summary>{t('garden.connectionTools', '游戏连接与辅助功能')}</summary>
-                          <div className="garden-tools p-2 space-y-2">
-                            <AccountStatusActions />
-                            <ConnectionPanel />
-                          </div>
-                        </details>
-                        <div className="garden-section-heading">{t('garden.tasks', '任务管理')}</div>
-                        <TaskList />
-                        <div className="grid transition-[grid-template-rows] duration-150 ease-out"
-                          style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}>
-                          <div className="overflow-hidden min-h-0"><AddTaskPanel /></div>
-                        </div>
-                        <details className="garden-disclosure garden-logs">
-                          <summary><ScrollText className="w-4 h-4" />{t('logs.title')}</summary>
-                          <div className="garden-log-body"><LogsPanel /></div>
-                        </details>
-                      </div>
-                      <Toolbar showAddPanel={showAddTaskPanel}
-                        onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)} />
-                    </div>
-          '''+s[j:]; changes[app]=s
-          # Keep the original drag, task checkbox (including run-once state), options and callbacks.
-          edit('client/src/components/TaskItem.tsx','group bg-bg-secondary rounded-xl border border-border transition-shadow relative overflow-hidden','garden-task group bg-bg-secondary rounded-xl border border-border transition-shadow relative overflow-hidden')
-          edit('client/src/components/TaskItem.tsx','<div className="flex items-center gap-2 p-3">','<div className="garden-task-head flex items-center gap-2 p-3">')
-          edit('client/src/components/Toolbar.tsx','flex items-center justify-between px-3 py-2 bg-bg-secondary border-t border-border','garden-toolbar flex items-center justify-between px-3 py-2 bg-bg-secondary border-t border-border')
-          edit('client/src/components/TabBar.tsx','flex shrink-0 items-center h-12 bg-bg-secondary border-b border-border select-none','garden-tabs flex shrink-0 items-center h-12 bg-bg-secondary border-b border-border select-none')
+          # Keep the upstream WebUI layout intact; only replace the native desktop dashboard.
           edit('client/src/components/TitleBar.tsx','h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0','garden-titlebar h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0')
           edit('client/src/types/config.ts',"export const defaultAccentColor: AccentColor = 'quece';","export const defaultAccentColor: AccentColor = 'petit';")
           edit('client/src/themes/index.ts',"const DEFAULT_ACCENT: AccentColor = 'quece';","const DEFAULT_ACCENT: AccentColor = 'petit';")
@@ -134,15 +88,20 @@ jobs:
           new_component=Path(__file__).parent/'GardenAssist.tsx'
           # Prevent official releases from replacing the custom executable.
           svc='client/src/services/updateService.ts'
-          edit(app, "const log = loggers.app;", "const log = loggers.app;\n// A custom desktop binary must never install an unmodified upstream package.\nconst gardenOfficialUpdatesEnabled = (): boolean => false;")
-          edit(app, "const tryAutoInstallUpdate = useCallback(() => {\n    const state", "const tryAutoInstallUpdate = useCallback(() => {\n    if (!gardenOfficialUpdatesEnabled()) return;\n    const state")
-          edit(app, "const checkAutomaticUpdate = useCallback(async (background = false) => {\n    const state", "const checkAutomaticUpdate = useCallback(async (background = false) => {\n    if (!gardenOfficialUpdatesEnabled()) return;\n    const state")
-          edit(app, "const updateCompleteInfo = consumeUpdateCompleteInfo();", "const completedOfficialUpdate = consumeUpdateCompleteInfo();\n      if (!gardenOfficialUpdatesEnabled()) clearPendingUpdateInfo();\n      const updateCompleteInfo = gardenOfficialUpdatesEnabled() ? completedOfficialUpdate : null;")
+          silent='client/src/services/silentUpdater.ts'
+          edit(app, "const log = loggers.app;", "const log = loggers.app;\nconst gardenOfficialUpdatesEnabled = (): boolean => false;")
+          edit(app, "    return scheduleAutoUpdateChecks(", "    if (!gardenOfficialUpdatesEnabled()) return;\n    return scheduleAutoUpdateChecks(")
+          edit(app, "      if (!autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {", "      if (!gardenOfficialUpdatesEnabled()) {\n        clearPendingUpdateInfo();\n        clearUpdateCompleteInfo();\n        setLastSeenAppVersion(currentVersionNow);\n      }\n      if (gardenOfficialUpdatesEnabled() && !autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {")
           edit(app, "if (!isDebugVersion(result.interface.version)) {\n        const pendingUpdate", "if (gardenOfficialUpdatesEnabled() && !isDebugVersion(result.interface.version)) {\n        const pendingUpdate")
           edit(svc, "export async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {", "const gardenOfficialUpdatesEnabled = (): boolean => false;\n\nexport async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return null;")
-          edit(svc, "): Promise<UpdateInfo | null> {\n  // 正在下载时不允许检查更新", "): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return null;\n  // 正在下载时不允许检查更新")
+          edit(svc, "export async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {", "export async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return null;")
           edit(svc, "): Promise<DownloadUpdateResult> {\n  // 已经在下载中", "): Promise<DownloadUpdateResult> {\n  if (!gardenOfficialUpdatesEnabled()) return { success: false };\n  // 已经在下载中")
           edit(svc, "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {", "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {\n  if (!gardenOfficialUpdatesEnabled()) { log.warn('Garden Lite: upstream package installation disabled'); return false; }")
+          edit(silent, "let applying = false;", "const gardenOfficialUpdatesEnabled = (): boolean => false;\nlet applying = false;")
+          edit(silent, "export async function startUpdateDownload(info: UpdateInfo | null = useAppStore.getState().updateInfo): Promise<void> {", "export async function startUpdateDownload(info: UpdateInfo | null = useAppStore.getState().updateInfo): Promise<void> {\n  if (!gardenOfficialUpdatesEnabled()) return;")
+          edit(silent, "export async function checkForSilentUpdate(force = false): Promise<void> {", "export async function checkForSilentUpdate(force = false): Promise<void> {\n  if (!gardenOfficialUpdatesEnabled()) return;")
+          edit(silent, "export async function applyUpdateAndRestart(): Promise<void> {", "export async function applyUpdateAndRestart(): Promise<void> {\n  if (!gardenOfficialUpdatesEnabled()) return;")
+          edit(app, "  peekUpdateCompleteInfo,", "  clearUpdateCompleteInfo,\n  peekUpdateCompleteInfo,")
           # Validate all anchors and calculate every modification before writing anything.
           backup=root/'.garden-ui-backup'
           if backup.exists(): raise SystemExit('Backup folder already exists. Restore or use a fresh source tree.')
@@ -409,7 +368,7 @@ jobs:
       - name: Downloadable EXE
         uses: actions/upload-artifact@v6
         with:
-          name: MaaPetit-Garden-Lite-Three-Windows-x64
+          name: MaaPetit-Garden-Lite-v0.2.4-Windows-x64
           path: garden-output/MaaPetit.exe
           if-no-files-found: error
           retention-days: 14
