@@ -1,21 +1,81 @@
-name: Build MaaPetit Garden Lite GUI
+name: Build and publish MaaPetit Garden Lite
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 */2 * * *'
 
 permissions:
   contents: read
 
+concurrency:
+  group: garden-upstream-release
+  cancel-in-progress: false
+
 jobs:
+  discover:
+    runs-on: ubuntu-latest
+    if: ${{ github.event.repository.private == false }}
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
+      needed: ${{ steps.version.outputs.needed }}
+      official_sha: ${{ steps.version.outputs.official_sha }}
+      official_size: ${{ steps.version.outputs.official_size }}
+    steps:
+      - id: version
+        name: Find new numeric upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GARDEN_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api 'repos/architect9331/MaaPetit/releases?per_page=30' > upstream.json
+          python - <<'PY' > selected.txt
+          import json, re
+          releases=json.load(open('upstream.json'))
+          candidates=[]
+          for r in releases:
+              tag=r['tag_name']
+              if r['draft'] or not re.fullmatch(r'v\d+\.\d+\.\d+',tag): continue
+              name=f'MaaPetit-{tag}-win-x86_64.zip'
+              for a in r['assets']:
+                  if a['name']==name and a.get('size',0)>0 and re.fullmatch(r'sha256:[0-9a-f]{64}',a.get('digest') or ''):
+                      candidates.append((tuple(map(int,tag[1:].split('.'))),tag,a['digest'][7:],a['size']))
+          if not candidates: raise SystemExit('No verifiable upstream release')
+          _,tag,digest,size=max(candidates)
+          print(tag,digest,size)
+          PY
+          read -r tag digest size < selected.txt
+          sha=$(gh api "repos/architect9331/MaaPetit/commits/$tag" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "official_sha=$digest" >> "$GITHUB_OUTPUT"
+          echo "official_size=$size" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GARDEN_REPO/releases?per_page=100" > garden-releases.json
+          if jq -e --arg tag "$tag" 'any(.[]; .tag_name == $tag and .draft == false)' garden-releases.json >/dev/null; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
   build:
+    needs: discover
+    if: needs.discover.outputs.needed == 'true'
     runs-on: windows-2022
     timeout-minutes: 120
+    env:
+      GARDEN_TAG: ${{ needs.discover.outputs.tag }}
+      UPSTREAM_SHA: ${{ needs.discover.outputs.sha }}
+      OFFICIAL_SHA: ${{ needs.discover.outputs.official_sha }}
+      OFFICIAL_SIZE: ${{ needs.discover.outputs.official_size }}
     steps:
-      - name: Checkout MaaPetit v0.2.4 (pinned source)
+      - name: Checkout exact upstream release source
         uses: actions/checkout@v6
         with:
           repository: architect9331/MaaPetit
-          ref: 4318d974628dfd8418093f3905ab9ac37e0af63d
+          ref: ${{ needs.discover.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -35,13 +95,17 @@ jobs:
 
           def replace_one(s, a, b, name):
               if s.count(a) != 1:
-                  raise ValueError(f'{name}: expected one source anchor, found {s.count(a)}. Use the unmodified v0.2.4 tag.')
+                  raise ValueError(f'{name}: expected one source anchor, found {s.count(a)}. Upstream changed; stop publication and adapt the patch.')
               return s.replace(a,b,1)
 
           root = Path(sys.argv[1] if len(sys.argv)>1 else 'MaaPetit-0.2.4').resolve()
           client = root/'client'
-          if json.loads((client/'package.json').read_text(encoding='utf-8'))['version'] != '2.7.1-maapetit.21':
-              raise SystemExit('Unsupported client version; use MaaPetit v0.2.4.')
+          # Future versions are accepted only if every strict source anchor still matches.
+          import os
+          expected=os.environ.get('GARDEN_TAG','v0.2.4').lstrip('v')
+          actual=str(json.loads((root/'interface.json').read_text(encoding='utf-8-sig'))['version']).lstrip('v')
+          if actual != expected:
+              raise SystemExit(f'Source version mismatch: expected {expected}, got {actual}')
           changes = {}
           def read(p): return (root/p).read_text(encoding='utf-8')
           def edit(p, a, b):
@@ -86,22 +150,34 @@ jobs:
           edit(store, "import { normalizeExplorationSettings } from '@/types/exploration';", "import { normalizeExplorationSettings, isGardenFeature } from '@/types/exploration';")
           edit(store, 'explorationSettings: { ...state.explorationSettings, [key]: enabled },', 'explorationSettings: { ...state.explorationSettings, [key]: isGardenFeature(key) && enabled, ...((key === "AssistAutoJump" || key === "AssistFishing") ? { AssistAutoJump: enabled, AssistFishing: enabled } : {}) },')
           new_component=Path(__file__).parent/'GardenAssist.tsx'
-          # Prevent official releases from replacing the custom executable.
+          # Independent Garden update channel; never install an unmodified upstream executable.
           svc='client/src/services/updateService.ts'
           silent='client/src/services/silentUpdater.ts'
-          edit(app, "const log = loggers.app;", "const log = loggers.app;\nconst gardenOfficialUpdatesEnabled = (): boolean => false;")
-          edit(app, "    return scheduleAutoUpdateChecks(", "    if (!gardenOfficialUpdatesEnabled()) return;\n    return scheduleAutoUpdateChecks(")
-          edit(app, "      if (!autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {", "      if (!gardenOfficialUpdatesEnabled()) {\n        clearPendingUpdateInfo();\n        clearUpdateCompleteInfo();\n        setLastSeenAppVersion(currentVersionNow);\n      }\n      if (gardenOfficialUpdatesEnabled() && !autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {")
-          edit(app, "if (!isDebugVersion(result.interface.version)) {\n        const pendingUpdate", "if (gardenOfficialUpdatesEnabled() && !isDebugVersion(result.interface.version)) {\n        const pendingUpdate")
+          types='client/src/stores/types.ts'
+          explore='client/src/services/explorationService.ts'
+          lib='client/src-tauri/src/lib.rs'
+          rust='client/src-tauri/src/commands/update.rs'
           edit(svc, "export async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {", "const gardenOfficialUpdatesEnabled = (): boolean => false;\n\nexport async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return null;")
-          edit(svc, "export async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {", "export async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return null;")
-          edit(svc, "): Promise<DownloadUpdateResult> {\n  // 已经在下载中", "): Promise<DownloadUpdateResult> {\n  if (!gardenOfficialUpdatesEnabled()) return { success: false };\n  // 已经在下载中")
-          edit(svc, "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {", "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {\n  if (!gardenOfficialUpdatesEnabled()) { log.warn('Garden Lite: upstream package installation disabled'); return false; }")
-          edit(silent, "let applying = false;", "const gardenOfficialUpdatesEnabled = (): boolean => false;\nlet applying = false;")
-          edit(silent, "export async function startUpdateDownload(info: UpdateInfo | null = useAppStore.getState().updateInfo): Promise<void> {", "export async function startUpdateDownload(info: UpdateInfo | null = useAppStore.getState().updateInfo): Promise<void> {\n  if (!gardenOfficialUpdatesEnabled()) return;")
-          edit(silent, "export async function checkForSilentUpdate(force = false): Promise<void> {", "export async function checkForSilentUpdate(force = false): Promise<void> {\n  if (!gardenOfficialUpdatesEnabled()) return;")
-          edit(silent, "export async function applyUpdateAndRestart(): Promise<void> {", "export async function applyUpdateAndRestart(): Promise<void> {\n  if (!gardenOfficialUpdatesEnabled()) return;")
+          edit(svc, "export async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {", "const gardenOwner = 'zzh980611-del';\nconst gardenRepo = 'MaaPetit-Garden';\nasync function checkGardenRelease(options: CheckAndDownloadOptions): Promise<UpdateInfo | null> {\n  const releases = await invoke<GitHubRelease[]>('get_github_releases', {\n    owner: gardenOwner, repo: gardenRepo, proxyUrl: options.proxyUrl,\n    customMirrors: [], customMirrorsOnly: false,\n  });\n  const candidates = releases.filter(r => !r.draft && /^v[0-9]+\\.[0-9]+\\.[0-9]+$/.test(r.tag_name))\n    .sort((a, b) => compareVersions(b.tag_name, a.tag_name));\n  for (const release of candidates) {\n    if (compareVersions(release.tag_name, options.currentVersion) <= 0) break;\n    const tag = release.tag_name;\n    const officialName = 'MaaPetit-' + tag + '-win-x86_64.zip';\n    const guiName = 'MaaPetit-Garden-' + tag + '-win-x86_64.exe';\n    const guiUrl = 'https://github.com/' + gardenOwner + '/' + gardenRepo + '/releases/download/' + tag + '/' + guiName;\n    const officialUrl = 'https://github.com/architect9331/MaaPetit/releases/download/' + tag + '/' + officialName;\n    const asset = release.assets.find(a => a.name === guiName && a.browser_download_url === guiUrl);\n    const line = (release.body || '').split('\\n').find(s => s.startsWith('<!-- garden-update-v1 ') && s.trimEnd().endsWith(' -->'));\n    if (!asset || !line) continue;\n    try {\n      const m = JSON.parse(line.trim().slice('<!-- garden-update-v1 '.length, -' -->'.length));\n      if (m.version !== tag || m.officialName !== officialName || m.guiName !== guiName ||\n          !/^[a-f0-9]{64}$/.test(m.officialSha256) || !/^[a-f0-9]{64}$/.test(m.guiSha256) ||\n          !Number.isSafeInteger(m.officialSize) || m.officialSize <= 0 ||\n          !Number.isSafeInteger(m.guiSize) || m.guiSize <= 0 || m.guiSize !== asset.size) continue;\n      return {\n        hasUpdate: true, versionName: tag, releaseNote: 'Garden Lite：来自原作者官方运行包及定制界面更新。',\n        downloadUrl: officialUrl, filename: officialName, fileSize: m.officialSize,\n        sha256: m.officialSha256, updateType: 'full', downloadSource: 'github',\n        gardenGui: { url: guiUrl, filename: guiName, size: m.guiSize, sha256: m.guiSha256 },\n      };\n    } catch { /* Invalid manifest is never installed. */ }\n  }\n  return { hasUpdate: false, versionName: options.currentVersion, releaseNote: '' };\n}\nexport function isGardenLocalUpdate(path: string | null | undefined): boolean {\n  return !!path && /^MaaPetit-Garden-v[0-9]+\\.[0-9]+\\.[0-9]+-local\\.zip$/i.test(path.split(/[/\\\\]/).pop() || '');\n}\n\nexport async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return isDownloading ? null : checkGardenRelease(options);")
+          edit(svc, "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {", "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {\n  if (!isGardenLocalUpdate(options.zipPath)) { log.warn('Garden: refusing non-Garden update archive'); return false; }")
+          edit(svc, "const PENDING_UPDATE_STORAGE_KEY = 'mxu-pending-update';", "const PENDING_UPDATE_STORAGE_KEY = 'mxu-garden-pending-update-v1';")
+          edit(svc, "const info = JSON.parse(data) as PendingUpdateInfo;", "const info = JSON.parse(data) as PendingUpdateInfo;\n    if (!isGardenLocalUpdate(info.downloadSavePath)) { clearPendingUpdateInfo(); return null; }")
+          edit(types, "export interface UpdateInfo {", "export interface UpdateInfo {\n  gardenGui?: { url: string; filename: string; size: number; sha256: string };")
+          edit(silent, "import { toast } from 'sonner';", "import { toast } from 'sonner';\nimport { invoke } from '@tauri-apps/api/core';")
+          edit(silent, "import { explorationOwnsWindow } from './explorationService';", "import { explorationOwnsWindow, useExplorationStore, dailyWindowReserved } from './explorationService';")
+          edit(silent, "  isExecutableInstaller,", "  isExecutableInstaller,\n  isGardenLocalUpdate,")
+          edit(silent, "    || !info?.downloadUrl", "    || !info?.downloadUrl\n    || !info.gardenGui\n    || !info.sha256")
+          edit(silent, "    state.setDownloadSavePath(result.actualSavePath);\n    savePendingUpdateInfo(", "    const gui = info.gardenGui;\n    const guiResult = await downloadUpdate({ url: gui.url, savePath: await getUpdateSavePath(gui.filename), totalSize: gui.size,\n      sha256: gui.sha256, proxySettings: state.proxySettings,\n      onProgress: progress => useAppStore.getState().setDownloadProgress(progress) });\n    if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;\n    if (!guiResult.success) throw new Error(guiResult.error || '定制界面下载失败');\n    const merged = await invoke<string>('garden_merge_update', { officialPath: result.actualSavePath, guiPath: guiResult.actualSavePath,\n      version: info.versionName, officialSha256: info.sha256, guiSha256: gui.sha256 });\n    if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;\n    state.setDownloadSavePath(merged);\n    savePendingUpdateInfo(")
+          edit(silent, "downloadSavePath: result.actualSavePath, fileSize: info.fileSize, updateType: info.updateType,", "downloadSavePath: merged, fileSize: info.fileSize, updateType: 'full',")
+          edit(silent, "    || !state.downloadSavePath\n    || !state.basePath", "    || !state.downloadSavePath\n    || !isGardenLocalUpdate(state.downloadSavePath)\n    || !state.basePath")
+          edit(silent, "if (state.instances.some(instance => instance.isRunning) || explorationOwnsWindow() || fishingBusy()) {", "if (state.instances.some(instance => instance.isRunning) || useExplorationStore.getState().enabled || dailyWindowReserved() || explorationOwnsWindow() || fishingBusy()) {")
+          edit(explore, "export function setExplorationEnabled(enabled: boolean) {", "export function setExplorationEnabled(enabled: boolean) {\n  if (enabled && ['installing', 'completed'].includes(useAppStore.getState().installStatus)) return;")
+          edit(app, "import { checkForSilentUpdate, scheduleAutoUpdateChecks } from '@/services/silentUpdater';", "import { checkForSilentUpdate, scheduleAutoUpdateChecks, applyUpdateAndRestart } from '@/services/silentUpdater';")
+          edit(app, "  const [updateStartupReady, setUpdateStartupReady] = useState(false);", "  const [updateStartupReady, setUpdateStartupReady] = useState(false);\n  useEffect(() => {\n    if (!isTauri() || !updateStartupReady) return;\n    const timer = window.setInterval(() => {\n      const s = useAppStore.getState();\n      if (s.mirrorChyanSettings.autoUpdate !== false && s.downloadStatus === 'completed' && s.installStatus === 'idle' && !useExplorationStore.getState().enabled && !s.instances.some(i => i.isRunning)) void applyUpdateAndRestart();\n    }, 5000);\n    return () => window.clearInterval(timer);\n  }, [updateStartupReady]);")
+          edit(app, "      if (!autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {", "      // Garden keeps the compact dashboard free of upstream upgrade dialogs.\n      if (isTauri()) { clearUpdateCompleteInfo(); setLastSeenAppVersion(currentVersionNow); }\n      if (!isTauri() && !autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {")
           edit(app, "  peekUpdateCompleteInfo,", "  clearUpdateCompleteInfo,\n  peekUpdateCompleteInfo,")
+          edit(lib, "            commands::update::extract_zip,", "            commands::update::extract_zip,\n            commands::update::garden_merge_update,")
+          edit(rust, "use super::types::ChangesJson;", "use super::types::ChangesJson;\n\n// Merge only verified upstream archives and matching Garden executables, locally.\n#[tauri::command]\npub async fn garden_merge_update(\n    official_path: String, gui_path: String, version: String,\n    official_sha256: String, gui_sha256: String,\n) -> Result<String, String> {\n    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {\n        use std::{fs::{self, File}, io::{self, Read, Write}, path::{Path, PathBuf}};\n        use sha2::{Digest, Sha256};\n        let version_ok = version.strip_prefix('v').map(|v| {\n            let p: Vec<&str> = v.split('.').collect();\n            p.len() == 3 && p.iter().all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))\n        }).unwrap_or(false);\n        if !version_ok { return Err(\"Invalid Garden version\".into()); }\n        let cache = PathBuf::from(super::file_ops::get_data_dir()?).join(\"cache\").canonicalize().map_err(|e| e.to_string())?;\n        let checked = |name: &str, expected: &str, hash: &str| -> Result<PathBuf, String> {\n            let p = Path::new(name).canonicalize().map_err(|e| e.to_string())?;\n            if p.parent() != Some(cache.as_path()) || p.file_name().and_then(|n| n.to_str()) != Some(expected) {\n                return Err(\"Unexpected update file location or name\".into());\n            }\n            if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {\n                return Err(\"Missing SHA-256\".into());\n            }\n            let mut f = File::open(&p).map_err(|e| e.to_string())?;\n            let mut h = Sha256::new();\n            let mut buf = vec![0u8; 1024 * 1024];\n            loop {\n                let n = f.read(&mut buf).map_err(|e| e.to_string())?;\n                if n == 0 { break; }\n                h.update(&buf[..n]);\n            }\n            if !format!(\"{:x}\", h.finalize()).eq_ignore_ascii_case(hash) {\n                return Err(\"Garden SHA-256 mismatch\".into());\n            }\n            Ok(p)\n        };\n        let official = checked(&official_path, &format!(\"MaaPetit-{}-win-x86_64.zip\", version), &official_sha256)?;\n        let gui = checked(&gui_path, &format!(\"MaaPetit-Garden-{}-win-x86_64.exe\", version), &gui_sha256)?;\n        let target = cache.join(format!(\"MaaPetit-Garden-{}-local.zip\", version));\n        let temp = target.with_extension(\"tmp\");\n        let result = (|| -> Result<(), String> {\n            let mut archive = zip::ZipArchive::new(File::open(&official).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;\n            {\n                let mut entry = archive.by_name(\"interface.json\").map_err(|e| e.to_string())?;\n                let mut s = String::new();\n                entry.read_to_string(&mut s).map_err(|e| e.to_string())?;\n                let data: serde_json::Value = serde_json::from_str(s.trim_start_matches('\\u{feff}')).map_err(|e| e.to_string())?;\n                let actual = data.get(\"version\").and_then(|x| x.as_str()).unwrap_or(\"\").trim_start_matches('v');\n                if actual != version.trim_start_matches('v') { return Err(\"Official archive version mismatch\".into()); }\n            }\n            let mut f = File::open(&gui).map_err(|e| e.to_string())?;\n            let mut mz = [0u8; 2];\n            f.read_exact(&mut mz).map_err(|e| e.to_string())?;\n            if &mz != b\"MZ\" { return Err(\"Invalid Garden executable\".into()); }\n            let mut writer = zip::ZipWriter::new(File::create(&temp).map_err(|e| e.to_string())?);\n            let mut replaced = 0;\n            for i in 0..archive.len() {\n                let entry = archive.by_index(i).map_err(|e| e.to_string())?;\n                if entry.enclosed_name().is_none() { return Err(\"Unsafe official archive path\".into()); }\n                if entry.name().eq_ignore_ascii_case(\"MaaPetit.exe\") {\n                    replaced += 1;\n                    continue;\n                }\n                if entry.name().eq_ignore_ascii_case(\"changes.json\") {\n                    return Err(\"A full official archive is required\".into());\n                }\n                writer.raw_copy_file(entry).map_err(|e| e.to_string())?;\n            }\n            if replaced != 1 { return Err(\"Official executable missing or duplicated\".into()); }\n            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);\n            writer.start_file(\"MaaPetit.exe\", opts).map_err(|e| e.to_string())?;\n            io::copy(&mut File::open(&gui).map_err(|e| e.to_string())?, &mut writer).map_err(|e| e.to_string())?;\n            writer.start_file(\"garden-update-origin.txt\", opts).map_err(|e| e.to_string())?;\n            writer.write_all(format!(\"MaaPetit {}\\\\nOriginal: https://github.com/architect9331/MaaPetit\\\\nGarden: https://github.com/zzh980611-del/MaaPetit-Garden\\\\n\", version).as_bytes()).map_err(|e| e.to_string())?;\n            writer.finish().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;\n            if target.exists() { fs::remove_file(&target).map_err(|e| e.to_string())?; }\n            fs::rename(&temp, &target).map_err(|e| e.to_string())?;\n            Ok(())\n        })();\n        if result.is_err() { let _ = fs::remove_file(&temp); }\n        result?;\n        let _ = fs::remove_file(official);\n        let _ = fs::remove_file(gui);\n        Ok(target.to_string_lossy().into_owned())\n    }).await.map_err(|e| e.to_string())?\n}")
           # Validate all anchors and calculate every modification before writing anything.
           backup=root/'.garden-ui-backup'
           if backup.exists(): raise SystemExit('Backup folder already exists. Restore or use a fresh source tree.')
@@ -231,6 +307,7 @@ jobs:
           import { useTranslation } from 'react-i18next';
           import { ArrowLeft, Fish, Music, RefreshCw, Settings, Sparkles, Utensils, Monitor, Moon, Sun } from 'lucide-react';
           import { useAppStore } from '@/stores/appStore';
+          import { checkForUpdateNow, applyUpdateAndRestart } from '@/services/silentUpdater';
           import { getExplorationStatusLabel, setExplorationEnabled, useExplorationStore } from '@/services/explorationService';
           import { EXPLORATION_INSTANCE_ID, type ExplorationFeature } from '@/types/exploration';
           import { maaService } from '@/services';
@@ -255,6 +332,13 @@ jobs:
             const pi = useAppStore(s => s.projectInterface);
             const minimizeToTray = useAppStore(s => s.minimizeToTray);
             const theme = useAppStore(s => s.theme);
+            const autoUpdate = useAppStore(s => s.mirrorChyanSettings.autoUpdate !== false);
+            const checking = useAppStore(s => s.updateCheckLoading);
+            const download = useAppStore(s => s.downloadStatus);
+            const progress = useAppStore(s => s.downloadProgress);
+            const install = useAppStore(s => s.installStatus);
+            const updateInfo = useAppStore(s => s.updateInfo);
+            const updateError = useAppStore(s => s.installError || s.downloadError);
             const { enabled, status, error } = useExplorationStore();
             const [showSettings, setShowSettings] = useState(false);
             const [showLogs, setShowLogs] = useState(false);
@@ -312,6 +396,13 @@ jobs:
                 </div>}
                 {showSettings ? <div className="garden-lite-scroll">
                   <section className="garden-lite-card garden-lite-settings-card">
+                    <h3>在线更新 · Garden</h3>
+                    <div className="garden-lite-setting-row"><span>当前版本</span><span>{pi?.version || '—'}</span></div>
+                    <div className="garden-lite-setting-row"><span>自动下载 / 空闲安装</span><SwitchButton value={autoUpdate} onChange={v => useAppStore.getState().setMirrorChyanAutoUpdate(v)}/></div>
+                    <button type="button" className="garden-lite-log-toggle" disabled={checking || download === 'downloading' || install === 'installing'} onClick={() => { if (download === 'completed') void applyUpdateAndRestart(); else void checkForUpdateNow(); }}>{checking ? '检查中…' : download === 'downloading' ? '下载中 ' + Math.round(progress?.progress ?? 0) + '%' : install === 'installing' ? '安装中…' : download === 'completed' ? '安装更新（先关闭辅助）' : '检查更新'}</button>
+                    <small>{updateError || (download === 'completed' ? '更新已就绪，关闭辅助后安装' : updateInfo?.hasUpdate === false ? '当前已是最新版本' : '仅从原作者与 Garden 官方 GitHub 获取更新')}</small>
+                  </section>
+                  <section className="garden-lite-card garden-lite-settings-card">
                     <h3>辅助参数</h3>
                     {OPTIONS.filter(key => !!pi?.option?.[key]).map(key => <div key={key} className="garden-lite-option"><OptionEditor optionKey={key} globalScope /></div>)}
                   </section>
@@ -357,18 +448,75 @@ jobs:
         env:
           CARGO_INCREMENTAL: '0'
         run: ./scripts/build.ps1 -Action Build
-      - name: Prepare replacement executable
+      - name: Prepare GUI-only release and corresponding source patch
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $source = 'client/src-tauri/target/release/mxu.exe'
           if (-not (Test-Path -LiteralPath $source)) { throw 'Compiled EXE not found' }
+          $tag = $env:GARDEN_TAG
+          $guiName = "MaaPetit-Garden-$tag-win-x86_64.exe"
           New-Item -ItemType Directory -Path garden-output -Force | Out-Null
-          Copy-Item -LiteralPath $source -Destination garden-output/MaaPetit.exe
-          Get-FileHash -LiteralPath garden-output/MaaPetit.exe -Algorithm SHA256
-      - name: Downloadable EXE
+          Copy-Item -LiteralPath $source -Destination "garden-output/$guiName"
+          Copy-Item -LiteralPath LICENSE -Destination garden-output/LICENSE
+          git add -N -- client/src/components/GardenAssist.tsx
+          git diff --binary --output=garden-output/Garden-source.patch HEAD -- client
+          if ($LASTEXITCODE -ne 0) { throw 'Source patch generation failed' }
+          if ((Get-Item garden-output/Garden-source.patch).Length -eq 0) { throw 'Missing source patch' }
+          $manifest = [ordered]@{
+            version = $tag
+            upstreamCommit = $env:UPSTREAM_SHA
+            officialName = "MaaPetit-$tag-win-x86_64.zip"
+            officialSha256 = $env:OFFICIAL_SHA
+            officialSize = [long]$env:OFFICIAL_SIZE
+            guiName = $guiName
+            guiSha256 = (Get-FileHash "garden-output/$guiName" -Algorithm SHA256).Hash.ToLowerInvariant()
+            guiSize = (Get-Item "garden-output/$guiName").Length
+          }
+          $json = $manifest | ConvertTo-Json -Compress
+          $json | Set-Content -LiteralPath garden-output/garden-update.json -Encoding utf8
+          @"
+          ## 非官方 Garden 界面定制版 / GUI-only
+          原作者：[architect9331](https://github.com/architect9331) · [原项目 MaaPetit](https://github.com/architect9331/MaaPetit)
+          **必须先从 [原作者 Release](https://github.com/architect9331/MaaPetit/releases/tag/$tag) 下载同版本 Windows x64 完整 ZIP。**
+          本仓库仅提供定制 EXE；不提供原版运行包。关闭软件后，将定制 EXE 改名为 MaaPetit.exe 并替换。
+          上游源码提交：$($env:UPSTREAM_SHA)
+          对应修改源码：Garden-source.patch（应用于上述提交）；AGPL-3.0，保留原作者及贡献者署名。
+          <!-- garden-update-v1 $json -->
+          "@ | Set-Content -LiteralPath garden-output/RELEASE.md -Encoding utf8
+      - name: Upload verified GUI build
         uses: actions/upload-artifact@v6
         with:
-          name: MaaPetit-Garden-Lite-v0.2.4-Windows-x64
-          path: garden-output/MaaPetit.exe
+          name: Garden-release-${{ needs.discover.outputs.tag }}
+          path: garden-output/
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    needs: [discover, build]
+    runs-on: ubuntu-latest
+    if: needs.build.result == 'success'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: Garden-release-${{ needs.discover.outputs.tag }}
+          path: garden-output
+      - name: Publish GUI-only release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GARDEN_REPO: ${{ github.repository }}
+          TAG: ${{ needs.discover.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gui="MaaPetit-Garden-$TAG-win-x86_64.exe"
+          expected=$(jq -r .guiSha256 garden-output/garden-update.json)
+          echo "$expected  garden-output/$gui" | sha256sum -c -
+          test -s garden-output/Garden-source.patch
+          if gh release view "$TAG" --repo "$GARDEN_REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 0
+          fi
+          gh release create "$TAG" "garden-output/$gui" garden-output/Garden-source.patch garden-output/LICENSE garden-output/garden-update.json --repo "$GARDEN_REPO" --title "MaaPetit Garden Lite $TAG" --notes-file garden-output/RELEASE.md --target "${{ github.sha }}"
