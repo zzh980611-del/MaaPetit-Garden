@@ -189,56 +189,56 @@ jobs:
           # Independent Garden update channel: combine a verified upstream full package with the matching Garden executable.
           edit(svc, "export async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {", "const gardenOfficialUpdatesEnabled = (): boolean => false;\n\nexport async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return null;")
           edit(svc, "export async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {", r"""const gardenOwner = 'zzh980611-del';
-const gardenRepo = 'MaaPetit-Garden';
-async function checkGardenRelease(options: CheckAndDownloadOptions): Promise<UpdateInfo | null> {
-  const releases = await invoke<GitHubRelease[]>('get_github_releases', {
-    owner: gardenOwner, repo: gardenRepo, proxyUrl: options.proxyUrl,
-    customMirrors: configuredCustomMirrors(), customMirrorsOnly: configuredCustomMirrorsOnly(),
-  });
-  const candidates = releases
-    .filter(r => !r.draft && /^v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?$/.test(r.tag_name))
-    .sort((a, b) => compareVersions(b.tag_name, a.tag_name));
-  for (const release of candidates) {
-    if (compareVersions(release.tag_name, options.currentVersion) <= 0) break;
-    const tag = release.tag_name;
-    const officialName = 'MaaPetit-' + tag + '-win-x86_64.zip';
-    const guiName = 'MaaPetit-Garden-' + tag + '-win-x86_64.exe';
-    const guiUrl = 'https://github.com/' + gardenOwner + '/' + gardenRepo + '/releases/download/' + tag + '/' + guiName;
-    const officialUrl = 'https://github.com/architect9331/MaaPetit/releases/download/' + tag + '/' + officialName;
-    const asset = release.assets.find(a => a.name === guiName && a.browser_download_url === guiUrl);
-    const line = (release.body || '').split('\n').find(s => s.startsWith('<!-- garden-update-v1 ') && s.trimEnd().endsWith(' -->'));
-    if (!asset || !line) continue;
-    try {
-      const m = JSON.parse(line.trim().slice('<!-- garden-update-v1 '.length, -' -->'.length));
-      if (m.version !== tag || m.officialName !== officialName || m.guiName !== guiName ||
-          !/^[a-f0-9]{64}$/.test(m.officialSha256) || !/^[a-f0-9]{64}$/.test(m.guiSha256) ||
-          !Number.isSafeInteger(m.officialSize) || m.officialSize <= 0 ||
-          !Number.isSafeInteger(m.guiSize) || m.guiSize <= 0 || m.guiSize !== asset.size) continue;
-      return {
-        hasUpdate: true,
-        versionName: tag,
-        releaseNote: 'Garden Lite：基于原作者官方运行包，并保留三开关定制界面。',
-        downloadUrl: officialUrl,
-        filename: officialName,
-        fileSize: m.officialSize,
-        sha256: m.officialSha256,
-        channel: release.prerelease ? 'beta' : 'stable',
-        updateType: 'full',
-        downloadSource: 'github',
-        gardenGui: { url: guiUrl, filename: guiName, size: m.guiSize, sha256: m.guiSha256 },
-      };
-    } catch { /* A malformed manifest is never installed. */ }
-  }
-  return { hasUpdate: false, versionName: options.currentVersion, releaseNote: '' };
-}
-export function isGardenLocalUpdate(path: string | null | undefined): boolean {
-  return !!path && /^MaaPetit-Garden-v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?-local\.zip$/i.test(path.split(/[/\\]/).pop() || '');
-}
-
-export async function checkAndPrepareDownload(
-  options: CheckAndDownloadOptions,
-): Promise<UpdateInfo | null> {
-  if (!gardenOfficialUpdatesEnabled()) return isDownloading ? null : checkGardenRelease(options);""")
+          const gardenRepo = 'MaaPetit-Garden';
+          async function checkGardenRelease(options: CheckAndDownloadOptions): Promise<UpdateInfo | null> {
+            const releases = await invoke<GitHubRelease[]>('get_github_releases', {
+              owner: gardenOwner, repo: gardenRepo, proxyUrl: options.proxyUrl,
+              customMirrors: configuredCustomMirrors(), customMirrorsOnly: configuredCustomMirrorsOnly(),
+            });
+            const candidates = releases
+              .filter(r => !r.draft && /^v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?$/.test(r.tag_name))
+              .sort((a, b) => compareVersions(b.tag_name, a.tag_name));
+            for (const release of candidates) {
+              if (compareVersions(release.tag_name, options.currentVersion) <= 0) break;
+              const tag = release.tag_name;
+              const officialName = 'MaaPetit-' + tag + '-win-x86_64.zip';
+              const guiName = 'MaaPetit-Garden-' + tag + '-win-x86_64.exe';
+              const guiUrl = 'https://github.com/' + gardenOwner + '/' + gardenRepo + '/releases/download/' + tag + '/' + guiName;
+              const officialUrl = 'https://github.com/architect9331/MaaPetit/releases/download/' + tag + '/' + officialName;
+              const asset = release.assets.find(a => a.name === guiName && a.browser_download_url === guiUrl);
+              const line = (release.body || '').split('\n').find(s => s.startsWith('<!-- garden-update-v1 ') && s.trimEnd().endsWith(' -->'));
+              if (!asset || !line) continue;
+              try {
+                const m = JSON.parse(line.trim().slice('<!-- garden-update-v1 '.length, -' -->'.length));
+                if (m.version !== tag || m.officialName !== officialName || m.guiName !== guiName ||
+                    !/^[a-f0-9]{64}$/.test(m.officialSha256) || !/^[a-f0-9]{64}$/.test(m.guiSha256) ||
+                    !Number.isSafeInteger(m.officialSize) || m.officialSize <= 0 ||
+                    !Number.isSafeInteger(m.guiSize) || m.guiSize <= 0 || m.guiSize !== asset.size) continue;
+                return {
+                  hasUpdate: true,
+                  versionName: tag,
+                  releaseNote: 'Garden Lite：基于原作者官方运行包，并保留三开关定制界面。',
+                  downloadUrl: officialUrl,
+                  filename: officialName,
+                  fileSize: m.officialSize,
+                  sha256: m.officialSha256,
+                  channel: release.prerelease ? 'beta' : 'stable',
+                  updateType: 'full',
+                  downloadSource: 'github',
+                  gardenGui: { url: guiUrl, filename: guiName, size: m.guiSize, sha256: m.guiSha256 },
+                };
+              } catch { /* A malformed manifest is never installed. */ }
+            }
+            return { hasUpdate: false, versionName: options.currentVersion, releaseNote: '' };
+          }
+          export function isGardenLocalUpdate(path: string | null | undefined): boolean {
+            return !!path && /^MaaPetit-Garden-v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?-local\.zip$/i.test(path.split(/[/\\]/).pop() || '');
+          }
+          
+          export async function checkAndPrepareDownload(
+            options: CheckAndDownloadOptions,
+          ): Promise<UpdateInfo | null> {
+            if (!gardenOfficialUpdatesEnabled()) return isDownloading ? null : checkGardenRelease(options);""")
           edit(svc, "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {", "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {\n  if (!isGardenLocalUpdate(options.zipPath)) { log.warn('Garden: refusing non-Garden update archive'); return false; }")
           edit(svc, "const PENDING_UPDATE_STORAGE_KEY = 'mxu-pending-update';", "const PENDING_UPDATE_STORAGE_KEY = 'mxu-garden-pending-update-v1';")
           edit(svc, "const info = JSON.parse(data) as PendingUpdateInfo;", "const info = JSON.parse(data) as PendingUpdateInfo;\n    if (!isGardenLocalUpdate(info.downloadSavePath)) { clearPendingUpdateInfo(); return null; }")
@@ -247,26 +247,26 @@ export async function checkAndPrepareDownload(
           edit(silent, "  isExecutableInstaller,", "  isExecutableInstaller,\n  isGardenLocalUpdate,")
           edit(silent, "    || !info?.downloadUrl", "    || !info?.downloadUrl\n    || !info.gardenGui\n    || !info.sha256")
           edit(silent, "    state.setDownloadSavePath(result.actualSavePath);\n    savePendingUpdateInfo(", r"""    const gui = info.gardenGui!;
-    const guiResult = await downloadUpdate({
-      url: gui.url,
-      savePath: await getUpdateSavePath(gui.filename),
-      totalSize: gui.size,
-      sha256: gui.sha256,
-      proxySettings: proxySettingsForUpdateDownload('github', state.proxySettings),
-      onProgress: progress => useAppStore.getState().setDownloadProgress(progress),
-    });
-    if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;
-    if (!guiResult.success) throw new Error(guiResult.error || '定制界面下载失败');
-    const merged = await invoke<string>('garden_merge_update', {
-      officialPath: result.actualSavePath,
-      guiPath: guiResult.actualSavePath,
-      version: info.versionName,
-      officialSha256: info.sha256!,
-      guiSha256: gui.sha256,
-    });
-    if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;
-    state.setDownloadSavePath(merged);
-    savePendingUpdateInfo(""")
+              const guiResult = await downloadUpdate({
+                url: gui.url,
+                savePath: await getUpdateSavePath(gui.filename),
+                totalSize: gui.size,
+                sha256: gui.sha256,
+                proxySettings: proxySettingsForUpdateDownload('github', state.proxySettings),
+                onProgress: progress => useAppStore.getState().setDownloadProgress(progress),
+              });
+              if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;
+              if (!guiResult.success) throw new Error(guiResult.error || '定制界面下载失败');
+              const merged = await invoke<string>('garden_merge_update', {
+                officialPath: result.actualSavePath,
+                guiPath: guiResult.actualSavePath,
+                version: info.versionName,
+                officialSha256: info.sha256!,
+                guiSha256: gui.sha256,
+              });
+              if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;
+              state.setDownloadSavePath(merged);
+              savePendingUpdateInfo(""")
           edit(silent, "downloadSavePath: result.actualSavePath, fileSize: info.fileSize, updateType: info.updateType,", "downloadSavePath: merged, fileSize: info.fileSize, updateType: 'full',")
           edit(silent, "    || !state.downloadSavePath\n    || !state.basePath", "    || !state.downloadSavePath\n    || !isGardenLocalUpdate(state.downloadSavePath)\n    || !state.basePath")
 
@@ -279,152 +279,152 @@ export async function checkAndPrepareDownload(
           # Rust-side merge verifies both SHA-256 values, the official interface version and archive paths.
           edit(rust, "use super::file_ops::get_exe_dir;", "use super::file_ops::{get_data_dir, get_exe_dir};")
           rust_code = r"""/// Combine a verified upstream full ZIP with the matching Garden executable.
-pub fn garden_merge_update(
-    official_path: String,
-    gui_path: String,
-    version: String,
-    official_sha256: String,
-    gui_sha256: String,
-) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
-    use std::{
-        fs::{self, File},
-        io::{self, Read, Write},
-        path::{Path, PathBuf},
-    };
-
-    let version_ok = version.strip_prefix('v').map(|v| {
-        let mut pieces = v.split('-');
-        let base = pieces.next().unwrap_or("");
-        let prerelease = pieces.next();
-        let base_parts: Vec<&str> = base.split('.').collect();
-        let base_ok = base_parts.len() == 3
-            && base_parts.iter().all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
-        let prerelease_ok = prerelease.map_or(true, |part| {
-            part.strip_prefix("beta.").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        });
-        pieces.next().is_none() && base_ok && prerelease_ok
-    }).unwrap_or(false);
-    if !version_ok {
-        return Err("Garden update version is invalid".into());
-    }
-
-    let cache_dir = PathBuf::from(get_data_dir()?).join("cache");
-    fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
-    let cache = cache_dir.canonicalize().map_err(|e| e.to_string())?;
-
-    let checked = |name: &str, expected: &str, hash: &str| -> Result<PathBuf, String> {
-        let path = Path::new(name).canonicalize().map_err(|e| e.to_string())?;
-        if path.parent() != Some(cache.as_path())
-            || path.file_name().and_then(|n| n.to_str()) != Some(expected)
-        {
-            return Err("Unexpected Garden update file location or name".into());
-        }
-        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Missing or invalid Garden SHA-256".into());
-        }
-        let mut file = File::open(&path).map_err(|e| e.to_string())?;
-        let mut digest = Sha256::new();
-        let mut buffer = vec![0u8; 1024 * 1024];
-        loop {
-            let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
-            if read == 0 { break; }
-            digest.update(&buffer[..read]);
-        }
-        if !format!("{:x}", digest.finalize()).eq_ignore_ascii_case(hash) {
-            return Err("Garden update SHA-256 verification failed".into());
-        }
-        Ok(path)
-    };
-
-    let official = checked(
-        &official_path,
-        &format!("MaaPetit-{}-win-x86_64.zip", version),
-        &official_sha256,
-    )?;
-    let gui = checked(
-        &gui_path,
-        &format!("MaaPetit-Garden-{}-win-x86_64.exe", version),
-        &gui_sha256,
-    )?;
-
-    let target = cache.join(format!("MaaPetit-Garden-{}-local.zip", version));
-    let temporary = target.with_extension("tmp");
-    let result = (|| -> Result<(), String> {
-        let mut archive = zip::ZipArchive::new(
-            File::open(&official).map_err(|e| e.to_string())?
-        ).map_err(|e| e.to_string())?;
-        {
-            let mut entry = archive.by_name("interface.json").map_err(|e| e.to_string())?;
-            let mut content = String::new();
-            entry.read_to_string(&mut content).map_err(|e| e.to_string())?;
-            let interface: serde_json::Value =
-                serde_json::from_str(content.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
-            let actual = interface.get("version").and_then(|v| v.as_str()).unwrap_or("").trim_start_matches('v');
-            if actual != version.trim_start_matches('v') {
-                return Err("Official archive version does not match Garden release".into());
-            }
-        }
-
-        let mut gui_file = File::open(&gui).map_err(|e| e.to_string())?;
-        let mut signature = [0u8; 2];
-        gui_file.read_exact(&mut signature).map_err(|e| e.to_string())?;
-        if &signature != b"MZ" {
-            return Err("Garden executable is not a Windows PE file".into());
-        }
-
-        let output = File::create(&temporary).map_err(|e| e.to_string())?;
-        let mut writer = zip::ZipWriter::new(output);
-        let mut replaced = 0usize;
-        for index in 0..archive.len() {
-            let entry = archive.by_index(index).map_err(|e| e.to_string())?;
-            if entry.enclosed_name().is_none() {
-                return Err("Official archive contains an unsafe path".into());
-            }
-            if entry.name().eq_ignore_ascii_case("MaaPetit.exe") {
-                replaced += 1;
-                continue;
-            }
-            if entry.name().eq_ignore_ascii_case("changes.json") {
-                return Err("Garden updater requires a full official archive".into());
-            }
-            writer.raw_copy_file(entry).map_err(|e| e.to_string())?;
-        }
-        if replaced != 1 {
-            return Err("Official archive must contain exactly one MaaPetit.exe".into());
-        }
-
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        writer.start_file("MaaPetit.exe", options).map_err(|e| e.to_string())?;
-        let mut gui_file = File::open(&gui).map_err(|e| e.to_string())?;
-        io::copy(&mut gui_file, &mut writer).map_err(|e| e.to_string())?;
-
-        let marker_options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        writer.start_file("garden-update-origin.txt", marker_options).map_err(|e| e.to_string())?;
-        writer.write_all(format!(
-            "MaaPetit {}\nOriginal: https://github.com/architect9331/MaaPetit\nGarden: https://github.com/zzh980611-del/MaaPetit-Garden\n",
-            version
-        ).as_bytes()).map_err(|e| e.to_string())?;
-
-        writer.finish().map_err(|e| e.to_string())?
-            .sync_all().map_err(|e| e.to_string())?;
-        if target.exists() {
-            fs::remove_file(&target).map_err(|e| e.to_string())?;
-        }
-        fs::rename(&temporary, &target).map_err(|e| e.to_string())?;
-        Ok(())
-    })();
-
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result?;
-    let _ = fs::remove_file(official);
-    let _ = fs::remove_file(gui);
-    Ok(target.to_string_lossy().into_owned())
-}"""
+          pub fn garden_merge_update(
+              official_path: String,
+              gui_path: String,
+              version: String,
+              official_sha256: String,
+              gui_sha256: String,
+          ) -> Result<String, String> {
+              use sha2::{Digest, Sha256};
+              use std::{
+                  fs::{self, File},
+                  io::{self, Read, Write},
+                  path::{Path, PathBuf},
+              };
+          
+              let version_ok = version.strip_prefix('v').map(|v| {
+                  let mut pieces = v.split('-');
+                  let base = pieces.next().unwrap_or("");
+                  let prerelease = pieces.next();
+                  let base_parts: Vec<&str> = base.split('.').collect();
+                  let base_ok = base_parts.len() == 3
+                      && base_parts.iter().all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+                  let prerelease_ok = prerelease.map_or(true, |part| {
+                      part.strip_prefix("beta.").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                  });
+                  pieces.next().is_none() && base_ok && prerelease_ok
+              }).unwrap_or(false);
+              if !version_ok {
+                  return Err("Garden update version is invalid".into());
+              }
+          
+              let cache_dir = PathBuf::from(get_data_dir()?).join("cache");
+              fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
+              let cache = cache_dir.canonicalize().map_err(|e| e.to_string())?;
+          
+              let checked = |name: &str, expected: &str, hash: &str| -> Result<PathBuf, String> {
+                  let path = Path::new(name).canonicalize().map_err(|e| e.to_string())?;
+                  if path.parent() != Some(cache.as_path())
+                      || path.file_name().and_then(|n| n.to_str()) != Some(expected)
+                  {
+                      return Err("Unexpected Garden update file location or name".into());
+                  }
+                  if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                      return Err("Missing or invalid Garden SHA-256".into());
+                  }
+                  let mut file = File::open(&path).map_err(|e| e.to_string())?;
+                  let mut digest = Sha256::new();
+                  let mut buffer = vec![0u8; 1024 * 1024];
+                  loop {
+                      let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+                      if read == 0 { break; }
+                      digest.update(&buffer[..read]);
+                  }
+                  if !format!("{:x}", digest.finalize()).eq_ignore_ascii_case(hash) {
+                      return Err("Garden update SHA-256 verification failed".into());
+                  }
+                  Ok(path)
+              };
+          
+              let official = checked(
+                  &official_path,
+                  &format!("MaaPetit-{}-win-x86_64.zip", version),
+                  &official_sha256,
+              )?;
+              let gui = checked(
+                  &gui_path,
+                  &format!("MaaPetit-Garden-{}-win-x86_64.exe", version),
+                  &gui_sha256,
+              )?;
+          
+              let target = cache.join(format!("MaaPetit-Garden-{}-local.zip", version));
+              let temporary = target.with_extension("tmp");
+              let result = (|| -> Result<(), String> {
+                  let mut archive = zip::ZipArchive::new(
+                      File::open(&official).map_err(|e| e.to_string())?
+                  ).map_err(|e| e.to_string())?;
+                  {
+                      let mut entry = archive.by_name("interface.json").map_err(|e| e.to_string())?;
+                      let mut content = String::new();
+                      entry.read_to_string(&mut content).map_err(|e| e.to_string())?;
+                      let interface: serde_json::Value =
+                          serde_json::from_str(content.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+                      let actual = interface.get("version").and_then(|v| v.as_str()).unwrap_or("").trim_start_matches('v');
+                      if actual != version.trim_start_matches('v') {
+                          return Err("Official archive version does not match Garden release".into());
+                      }
+                  }
+          
+                  let mut gui_file = File::open(&gui).map_err(|e| e.to_string())?;
+                  let mut signature = [0u8; 2];
+                  gui_file.read_exact(&mut signature).map_err(|e| e.to_string())?;
+                  if &signature != b"MZ" {
+                      return Err("Garden executable is not a Windows PE file".into());
+                  }
+          
+                  let output = File::create(&temporary).map_err(|e| e.to_string())?;
+                  let mut writer = zip::ZipWriter::new(output);
+                  let mut replaced = 0usize;
+                  for index in 0..archive.len() {
+                      let entry = archive.by_index(index).map_err(|e| e.to_string())?;
+                      if entry.enclosed_name().is_none() {
+                          return Err("Official archive contains an unsafe path".into());
+                      }
+                      if entry.name().eq_ignore_ascii_case("MaaPetit.exe") {
+                          replaced += 1;
+                          continue;
+                      }
+                      if entry.name().eq_ignore_ascii_case("changes.json") {
+                          return Err("Garden updater requires a full official archive".into());
+                      }
+                      writer.raw_copy_file(entry).map_err(|e| e.to_string())?;
+                  }
+                  if replaced != 1 {
+                      return Err("Official archive must contain exactly one MaaPetit.exe".into());
+                  }
+          
+                  let options = zip::write::SimpleFileOptions::default()
+                      .compression_method(zip::CompressionMethod::Stored);
+                  writer.start_file("MaaPetit.exe", options).map_err(|e| e.to_string())?;
+                  let mut gui_file = File::open(&gui).map_err(|e| e.to_string())?;
+                  io::copy(&mut gui_file, &mut writer).map_err(|e| e.to_string())?;
+          
+                  let marker_options = zip::write::SimpleFileOptions::default()
+                      .compression_method(zip::CompressionMethod::Stored);
+                  writer.start_file("garden-update-origin.txt", marker_options).map_err(|e| e.to_string())?;
+                  writer.write_all(format!(
+                      "MaaPetit {}\nOriginal: https://github.com/architect9331/MaaPetit\nGarden: https://github.com/zzh980611-del/MaaPetit-Garden\n",
+                      version
+                  ).as_bytes()).map_err(|e| e.to_string())?;
+          
+                  writer.finish().map_err(|e| e.to_string())?
+                      .sync_all().map_err(|e| e.to_string())?;
+                  if target.exists() {
+                      fs::remove_file(&target).map_err(|e| e.to_string())?;
+                  }
+                  fs::rename(&temporary, &target).map_err(|e| e.to_string())?;
+                  Ok(())
+              })();
+          
+              if result.is_err() {
+                  let _ = fs::remove_file(&temporary);
+              }
+              result?;
+              let _ = fs::remove_file(official);
+              let _ = fs::remove_file(gui);
+              Ok(target.to_string_lossy().into_owned())
+          }"""
           edit(rust, "use super::types::{ChangesJson, MaaState};", "use super::types::{ChangesJson, MaaState};\n\n" + rust_code)
 
           edit(bridge, "pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {\n    update::end_update_install_impl(&state)\n}", "pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {\n    update::end_update_install_impl(&state)\n}\n\n#[tauri::command]\npub async fn garden_merge_update(\n    official_path: String,\n    gui_path: String,\n    version: String,\n    official_sha256: String,\n    gui_sha256: String,\n) -> Result<String, String> {\n    tauri::async_runtime::spawn_blocking(move || {\n        update::garden_merge_update(official_path, gui_path, version, official_sha256, gui_sha256)\n    })\n    .await\n    .map_err(|e| e.to_string())?\n}")
