@@ -95,7 +95,7 @@ jobs:
           New-Item -ItemType Directory -Path .garden-patch -Force | Out-Null
           @'
           from pathlib import Path
-          import json, sys, shutil
+          import json, sys, shutil, re
 
           MARK = 'petit-garden-ui-v1'
 
@@ -139,26 +139,13 @@ jobs:
           edit(app, "if (isValidWindowSize(width, height)) {\n          await setWindowSize(width, height);", "if (isValidWindowSize(width, height)) {\n          const target = isTauri() && (width > 640 || ((width >= 300 || height > 248) && !localStorage.getItem('garden-lite-three-v1'))) ? defaultWindowSize : { width, height };\n          if (isTauri()) { localStorage.setItem('garden-lite-three-v1', '1'); setWindowSizeStore(target); }\n          await setWindowSize(target.width, target.height);")
           edit(app, "      <DesktopAppShell\n", "      {isTauri() ? (\n        <div className=\"h-[100dvh] md:h-full w-full flex flex-col overflow-hidden bg-bg-canvas relative\">\n          <TitleBar />\n          {desktopTopBanner}\n          <GardenAssist />\n          {globalModals}\n          {toaster}\n        </div>\n      ) : (\n      <DesktopAppShell\n")
           edit(app, "        toaster={toaster}\n      />", "        toaster={toaster}\n      />\n      )}")
-          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_WIDTH = 800;', 'export const MIN_WINDOW_WIDTH = 280;')
-          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_HEIGHT = 500;', 'export const MIN_WINDOW_HEIGHT = 248;')
-          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_WIDTH = 800;', 'export const MIN_WINDOW_WIDTH = 280;')
-          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_HEIGHT = 500;', 'export const MIN_WINDOW_HEIGHT = 248;')
-          exp='client/src/types/exploration.ts'
-          edit(exp, 'export type ExplorationSettings = Record<ExplorationFeature, boolean>;', """export type ExplorationSettings = Record<ExplorationFeature, boolean>;
-          export function isGardenFeature(key: ExplorationFeature): boolean {
-            return ['AssistAutoJump','AssistAutoEat','AssistFishing','AssistRhythm'].includes(key);
-          }""")
-          edit(exp, 'return [key, value];', 'return [key, isGardenFeature(key) && value];')
-          edit(exp, 'return Object.fromEntries(explorationFeatures.map', 'const normalized = Object.fromEntries(explorationFeatures.map')
-          edit(exp, '})) as ExplorationSettings;', """})) as ExplorationSettings;
-            // Migrate the former independent switches into a single linked preference.
-            const coast = normalized.AssistAutoJump || normalized.AssistFishing;
-            normalized.AssistAutoJump = coast;
-            normalized.AssistFishing = coast;
-            return normalized;""")
-          store='client/src/stores/appStore.ts'
-          edit(store, "import { normalizeExplorationSettings } from '@/types/exploration';", "import { normalizeExplorationSettings, isGardenFeature } from '@/types/exploration';")
-          edit(store, 'explorationSettings: { ...state.explorationSettings, [key]: enabled },', 'explorationSettings: { ...state.explorationSettings, [key]: isGardenFeature(key) && enabled, ...((key === "AssistAutoJump" || key === "AssistFishing") ? { AssistAutoJump: enabled, AssistFishing: enabled } : {}) },')
+          p='client/src/utils/windowUtils.ts'
+          window_utils=read(p)
+          window_utils, width_count = re.subn(r'export const MIN_WINDOW_WIDTH\s*=\s*\d+;', 'export const MIN_WINDOW_WIDTH = 280;', window_utils)
+          window_utils, height_count = re.subn(r'export const MIN_WINDOW_HEIGHT\s*=\s*\d+;', 'export const MIN_WINDOW_HEIGHT = 248;', window_utils)
+          if width_count != 1 or height_count != 1:
+              raise ValueError(f'{p}: expected one minimum width and height declaration, found {width_count}/{height_count}')
+          changes[p]=window_utils
           new_component=Path(__file__).parent/'GardenAssist.tsx'
           # Independent Garden update channel; never install an unmodified upstream executable.
           svc='client/src/services/updateService.ts'
