@@ -1,6 +1,9 @@
 name: Build and publish MaaPetit Garden Lite
 
 on:
+  push:
+    paths:
+      - '.github/workflows/garden.yml'
   workflow_dispatch:
   schedule:
     - cron: '17 */2 * * *'
@@ -24,7 +27,7 @@ jobs:
       official_size: ${{ steps.version.outputs.official_size }}
     steps:
       - id: version
-        name: Find new numeric upstream release
+        name: Find newest supported upstream release
         env:
           GH_TOKEN: ${{ github.token }}
           GARDEN_REPO: ${{ github.repository }}
@@ -38,11 +41,14 @@ jobs:
           candidates=[]
           for r in releases:
               tag=r['tag_name']
-              if r['draft'] or not re.fullmatch(r'v\d+\.\d+\.\d+',tag): continue
+              match=re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?',tag)
+              if r['draft'] or not match: continue
               name=f'MaaPetit-{tag}-win-x86_64.zip'
               for a in r['assets']:
                   if a['name']==name and a.get('size',0)>0 and re.fullmatch(r'sha256:[0-9a-f]{64}',a.get('digest') or ''):
-                      candidates.append((tuple(map(int,tag[1:].split('.'))),tag,a['digest'][7:],a['size']))
+                      prerelease=int(match.group(4)) if match.group(4) else 10**9
+                      version_key=(int(match.group(1)),int(match.group(2)),int(match.group(3)),prerelease)
+                      candidates.append((version_key,tag,a['digest'][7:],a['size']))
           if not candidates: raise SystemExit('No verifiable upstream release')
           _,tag,digest,size=max(candidates)
           print(tag,digest,size)
@@ -102,7 +108,7 @@ jobs:
           client = root/'client'
           # Future versions are accepted only if every strict source anchor still matches.
           import os
-          expected=os.environ.get('GARDEN_TAG','v0.2.4').lstrip('v')
+          expected=os.environ.get('GARDEN_TAG','v0.2.6-beta.6').lstrip('v')
           actual=str(json.loads((root/'interface.json').read_text(encoding='utf-8-sig'))['version']).lstrip('v')
           if actual != expected:
               raise SystemExit(f'Source version mismatch: expected {expected}, got {actual}')
@@ -116,21 +122,25 @@ jobs:
               print('Garden UI is already applied.'); sys.exit(0)
           app='client/src/App.tsx'
           # Keep the upstream WebUI layout intact; only replace the native desktop dashboard.
-          edit('client/src/components/TitleBar.tsx','h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0','garden-titlebar h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0')
+          edit('client/src/components/TitleBar.tsx','relative z-[200] h-8 flex items-center justify-between bg-bg-chrome border-b border-border-chrome select-none shrink-0','garden-titlebar relative z-[200] h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0')
           edit('client/src/types/config.ts',"export const defaultAccentColor: AccentColor = 'quece';","export const defaultAccentColor: AccentColor = 'petit';")
           edit('client/src/themes/index.ts',"const DEFAULT_ACCENT: AccentColor = 'quece';","const DEFAULT_ACCENT: AccentColor = 'petit';")
-          edit('client/src/types/config.ts','  width: 1000,\n  height: 618,','  width: 280,\n  height: 248,')
+          edit('client/src/types/config.ts','  width: 1280,\n  height: 800,','  width: 280,\n  height: 248,')
           p='client/src-tauri/tauri.conf.json'; d=json.loads(read(p)); w=d['app']['windows'][0]; w.update(width=280,height=248,minWidth=280,minHeight=248); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
           p='client/src/themes/presets/light.json'; d=json.loads(read(p)); d.update(bg=dict(primary='#FCFAF1',secondary='#FFFDF7',tertiary='#F0EFE3',hover='#E9ECDC',active='#DDE6D1'),text=dict(primary='#34483B',secondary='#4D6353',tertiary='#5B6D60',muted='#6A7768'),border=dict(default='#DADBCB',strong='#AAB9A5'),shadow=dict(sm='0 1px 3px rgb(55 75 53 / 0.07)',md='0 4px 14px rgb(55 75 53 / 0.10)',lg='0 12px 36px rgb(55 75 53 / 0.13)')); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
           p='client/src/themes/presets/accents/petit.json'; d=json.loads(read(p)); d.update(default='#507C54',hover='#406645',secondary='#C29430',light='#E5EEDB'); changes[p]=json.dumps(d,ensure_ascii=False,indent=2)+'\n'
           changes[csspath]=read(csspath)+'\n'+(Path(__file__).parent/'garden.css').read_text(encoding='utf-8')
-          # Lite desktop uses the native exploration service; WebUI fallback stays available.
-          edit(app, "import { BackgroundOverlay } from '@/components/BackgroundOverlay';", "import { BackgroundOverlay } from '@/components/BackgroundOverlay';\nimport { GardenAssist } from '@/components/GardenAssist';")
-          edit(app, '        {/* 顶部标签栏 */}\n        <TabBar />', '        {isTauri() ? <GardenAssist /> : <>\n        {/* 顶部标签栏 */}\n        <TabBar />')
-          edit(app, '        )}\n      </div>\n      {toaster}\n    </div>\n  );\n}', '        )}\n        </>}\n      </div>\n      {toaster}\n    </div>\n  );\n}')
-          edit(app, 'setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (', '!isTauri() && setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (')
+          # Lite desktop uses the compact Garden dashboard; the upstream WebUI stays intact.
+          edit(app, "import { DesktopAppShell } from '@/components/shell/DesktopAppShell';", "import { DesktopAppShell } from '@/components/shell/DesktopAppShell';\nimport { GardenAssist } from '@/components/GardenAssist';\nimport { TitleBar } from '@/components/TitleBar';")
+          edit(app, '      {projectInterface?.welcome && setupVersion >= SETUP_VERSION && (', '      {!isTauri() && projectInterface?.welcome && setupVersion >= SETUP_VERSION && (')
+          edit(app, '      {projectInterface && setupVersion < SETUP_VERSION && (', '      {!isTauri() && projectInterface && setupVersion < SETUP_VERSION && (')
+          edit(app, '      {projectInterface && setupVersion >= SETUP_VERSION && !onboardingCompleted && (', '      {!isTauri() && projectInterface && setupVersion >= SETUP_VERSION && !onboardingCompleted && (')
           edit(app, 'const shouldAutoRun = isAutoStart || autoRunOnLaunch;', 'const shouldAutoRun = !isTauri() && (isAutoStart || autoRunOnLaunch);')
-          edit(app, 'if (isValidWindowSize(width, height)) {\n          await setWindowSize(width, height);', 'if (isValidWindowSize(width, height)) {\n          const target = isTauri() && (width > 640 || ((width >= 300 || height > 248) && !localStorage.getItem(\'garden-lite-three-v1\'))) ? defaultWindowSize : { width, height };\n          if (isTauri()) { localStorage.setItem(\'garden-lite-three-v1\', \'1\'); setWindowSizeStore(target); }\n          await setWindowSize(target.width, target.height);')
+          edit(app, "if (isValidWindowSize(width, height)) {\n          await setWindowSize(width, height);", "if (isValidWindowSize(width, height)) {\n          const target = isTauri() && (width > 640 || ((width >= 300 || height > 248) && !localStorage.getItem('garden-lite-three-v1'))) ? defaultWindowSize : { width, height };\n          if (isTauri()) { localStorage.setItem('garden-lite-three-v1', '1'); setWindowSizeStore(target); }\n          await setWindowSize(target.width, target.height);")
+          edit(app, "      <DesktopAppShell\n", "      {isTauri() ? (\n        <div className=\"h-[100dvh] md:h-full w-full flex flex-col overflow-hidden bg-bg-canvas relative\">\n          <TitleBar />\n          {desktopTopBanner}\n          <GardenAssist />\n          {globalModals}\n          {toaster}\n        </div>\n      ) : (\n      <DesktopAppShell\n")
+          edit(app, "        toaster={toaster}\n      />", "        toaster={toaster}\n      />\n      )}")
+          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_WIDTH = 800;', 'export const MIN_WINDOW_WIDTH = 280;')
+          edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_HEIGHT = 500;', 'export const MIN_WINDOW_HEIGHT = 248;')
           edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_WIDTH = 800;', 'export const MIN_WINDOW_WIDTH = 280;')
           edit('client/src/utils/windowUtils.ts', 'export const MIN_WINDOW_HEIGHT = 500;', 'export const MIN_WINDOW_HEIGHT = 248;')
           exp='client/src/types/exploration.ts'
@@ -155,32 +165,271 @@ jobs:
           silent='client/src/services/silentUpdater.ts'
           types='client/src/stores/types.ts'
           explore='client/src/services/explorationService.ts'
+          store='client/src/stores/appStore.ts'
           lib='client/src-tauri/src/lib.rs'
-          rust='client/src-tauri/src/commands/update.rs'
+          bridge='client/src-tauri/src/commands/core_bridge.rs'
+          rust='client/src-tauri/crates/maapetit-core/src/commands/update.rs'
+
+          exp='client/src/types/exploration.ts'
+          edit(exp, 'export type ExplorationSettings = Record<ExplorationFeature, boolean>;', """export type ExplorationSettings = Record<ExplorationFeature, boolean>;
+          export function isGardenFeature(key: ExplorationFeature): boolean {
+            return ['AssistAutoJump','AssistAutoEat','AssistFishing','AssistRhythm'].includes(key);
+          }""")
+          edit(exp, 'return [key, value];', 'return [key, isGardenFeature(key) && value];')
+          edit(exp, 'return Object.fromEntries(explorationFeatures.map', 'const normalized = Object.fromEntries(explorationFeatures.map')
+          edit(exp, '})) as ExplorationSettings;', """})) as ExplorationSettings;
+            // Keep the compact 赶海 switch linked to both underlying upstream assists.
+            const coast = normalized.AssistAutoJump || normalized.AssistFishing;
+            normalized.AssistAutoJump = coast;
+            normalized.AssistFishing = coast;
+            return normalized;""")
+          edit(store, "import { normalizeExplorationSettings } from '@/types/exploration';", "import { isGardenFeature, normalizeExplorationSettings } from '@/types/exploration';")
+          edit(store, 'explorationSettings: { ...state.explorationSettings, [key]: enabled },', 'explorationSettings: { ...state.explorationSettings, [key]: isGardenFeature(key) && enabled, ...((key === "AssistAutoJump" || key === "AssistFishing") ? { AssistAutoJump: enabled, AssistFishing: enabled } : {}) },')
+
+          # Independent Garden update channel: combine a verified upstream full package with the matching Garden executable.
           edit(svc, "export async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {", "const gardenOfficialUpdatesEnabled = (): boolean => false;\n\nexport async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return null;")
-          edit(svc, "export async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {", "const gardenOwner = 'zzh980611-del';\nconst gardenRepo = 'MaaPetit-Garden';\nasync function checkGardenRelease(options: CheckAndDownloadOptions): Promise<UpdateInfo | null> {\n  const releases = await invoke<GitHubRelease[]>('get_github_releases', {\n    owner: gardenOwner, repo: gardenRepo, proxyUrl: options.proxyUrl,\n    customMirrors: [], customMirrorsOnly: false,\n  });\n  const candidates = releases.filter(r => !r.draft && /^v[0-9]+\\.[0-9]+\\.[0-9]+$/.test(r.tag_name))\n    .sort((a, b) => compareVersions(b.tag_name, a.tag_name));\n  for (const release of candidates) {\n    if (compareVersions(release.tag_name, options.currentVersion) <= 0) break;\n    const tag = release.tag_name;\n    const officialName = 'MaaPetit-' + tag + '-win-x86_64.zip';\n    const guiName = 'MaaPetit-Garden-' + tag + '-win-x86_64.exe';\n    const guiUrl = 'https://github.com/' + gardenOwner + '/' + gardenRepo + '/releases/download/' + tag + '/' + guiName;\n    const officialUrl = 'https://github.com/architect9331/MaaPetit/releases/download/' + tag + '/' + officialName;\n    const asset = release.assets.find(a => a.name === guiName && a.browser_download_url === guiUrl);\n    const line = (release.body || '').split('\\n').find(s => s.startsWith('<!-- garden-update-v1 ') && s.trimEnd().endsWith(' -->'));\n    if (!asset || !line) continue;\n    try {\n      const m = JSON.parse(line.trim().slice('<!-- garden-update-v1 '.length, -' -->'.length));\n      if (m.version !== tag || m.officialName !== officialName || m.guiName !== guiName ||\n          !/^[a-f0-9]{64}$/.test(m.officialSha256) || !/^[a-f0-9]{64}$/.test(m.guiSha256) ||\n          !Number.isSafeInteger(m.officialSize) || m.officialSize <= 0 ||\n          !Number.isSafeInteger(m.guiSize) || m.guiSize <= 0 || m.guiSize !== asset.size) continue;\n      return {\n        hasUpdate: true, versionName: tag, releaseNote: 'Garden Lite：来自原作者官方运行包及定制界面更新。',\n        downloadUrl: officialUrl, filename: officialName, fileSize: m.officialSize,\n        sha256: m.officialSha256, updateType: 'full', downloadSource: 'github',\n        gardenGui: { url: guiUrl, filename: guiName, size: m.guiSize, sha256: m.guiSha256 },\n      };\n    } catch { /* Invalid manifest is never installed. */ }\n  }\n  return { hasUpdate: false, versionName: options.currentVersion, releaseNote: '' };\n}\nexport function isGardenLocalUpdate(path: string | null | undefined): boolean {\n  return !!path && /^MaaPetit-Garden-v[0-9]+\\.[0-9]+\\.[0-9]+-local\\.zip$/i.test(path.split(/[/\\\\]/).pop() || '');\n}\n\nexport async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {\n  if (!gardenOfficialUpdatesEnabled()) return isDownloading ? null : checkGardenRelease(options);")
+          edit(svc, "export async function checkAndPrepareDownload(\n  options: CheckAndDownloadOptions,\n): Promise<UpdateInfo | null> {", r"""const gardenOwner = 'zzh980611-del';
+const gardenRepo = 'MaaPetit-Garden';
+async function checkGardenRelease(options: CheckAndDownloadOptions): Promise<UpdateInfo | null> {
+  const releases = await invoke<GitHubRelease[]>('get_github_releases', {
+    owner: gardenOwner, repo: gardenRepo, proxyUrl: options.proxyUrl,
+    customMirrors: configuredCustomMirrors(), customMirrorsOnly: configuredCustomMirrorsOnly(),
+  });
+  const candidates = releases
+    .filter(r => !r.draft && /^v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?$/.test(r.tag_name))
+    .sort((a, b) => compareVersions(b.tag_name, a.tag_name));
+  for (const release of candidates) {
+    if (compareVersions(release.tag_name, options.currentVersion) <= 0) break;
+    const tag = release.tag_name;
+    const officialName = 'MaaPetit-' + tag + '-win-x86_64.zip';
+    const guiName = 'MaaPetit-Garden-' + tag + '-win-x86_64.exe';
+    const guiUrl = 'https://github.com/' + gardenOwner + '/' + gardenRepo + '/releases/download/' + tag + '/' + guiName;
+    const officialUrl = 'https://github.com/architect9331/MaaPetit/releases/download/' + tag + '/' + officialName;
+    const asset = release.assets.find(a => a.name === guiName && a.browser_download_url === guiUrl);
+    const line = (release.body || '').split('\n').find(s => s.startsWith('<!-- garden-update-v1 ') && s.trimEnd().endsWith(' -->'));
+    if (!asset || !line) continue;
+    try {
+      const m = JSON.parse(line.trim().slice('<!-- garden-update-v1 '.length, -' -->'.length));
+      if (m.version !== tag || m.officialName !== officialName || m.guiName !== guiName ||
+          !/^[a-f0-9]{64}$/.test(m.officialSha256) || !/^[a-f0-9]{64}$/.test(m.guiSha256) ||
+          !Number.isSafeInteger(m.officialSize) || m.officialSize <= 0 ||
+          !Number.isSafeInteger(m.guiSize) || m.guiSize <= 0 || m.guiSize !== asset.size) continue;
+      return {
+        hasUpdate: true,
+        versionName: tag,
+        releaseNote: 'Garden Lite：基于原作者官方运行包，并保留三开关定制界面。',
+        downloadUrl: officialUrl,
+        filename: officialName,
+        fileSize: m.officialSize,
+        sha256: m.officialSha256,
+        channel: release.prerelease ? 'beta' : 'stable',
+        updateType: 'full',
+        downloadSource: 'github',
+        gardenGui: { url: guiUrl, filename: guiName, size: m.guiSize, sha256: m.guiSha256 },
+      };
+    } catch { /* A malformed manifest is never installed. */ }
+  }
+  return { hasUpdate: false, versionName: options.currentVersion, releaseNote: '' };
+}
+export function isGardenLocalUpdate(path: string | null | undefined): boolean {
+  return !!path && /^MaaPetit-Garden-v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?-local\.zip$/i.test(path.split(/[/\\]/).pop() || '');
+}
+
+export async function checkAndPrepareDownload(
+  options: CheckAndDownloadOptions,
+): Promise<UpdateInfo | null> {
+  if (!gardenOfficialUpdatesEnabled()) return isDownloading ? null : checkGardenRelease(options);""")
           edit(svc, "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {", "export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {\n  if (!isGardenLocalUpdate(options.zipPath)) { log.warn('Garden: refusing non-Garden update archive'); return false; }")
           edit(svc, "const PENDING_UPDATE_STORAGE_KEY = 'mxu-pending-update';", "const PENDING_UPDATE_STORAGE_KEY = 'mxu-garden-pending-update-v1';")
           edit(svc, "const info = JSON.parse(data) as PendingUpdateInfo;", "const info = JSON.parse(data) as PendingUpdateInfo;\n    if (!isGardenLocalUpdate(info.downloadSavePath)) { clearPendingUpdateInfo(); return null; }")
           edit(types, "export interface UpdateInfo {", "export interface UpdateInfo {\n  gardenGui?: { url: string; filename: string; size: number; sha256: string };")
-          edit(silent, "import { toast } from 'sonner';", "import { toast } from 'sonner';\nimport { invoke } from '@tauri-apps/api/core';")
-          edit(silent, "import { explorationOwnsWindow } from './explorationService';", "import { explorationOwnsWindow, useExplorationStore, dailyWindowReserved } from './explorationService';")
+
           edit(silent, "  isExecutableInstaller,", "  isExecutableInstaller,\n  isGardenLocalUpdate,")
           edit(silent, "    || !info?.downloadUrl", "    || !info?.downloadUrl\n    || !info.gardenGui\n    || !info.sha256")
-          edit(silent, "    state.setDownloadSavePath(result.actualSavePath);\n    savePendingUpdateInfo(", "    const gui = info.gardenGui;\n    const guiResult = await downloadUpdate({ url: gui.url, savePath: await getUpdateSavePath(gui.filename), totalSize: gui.size,\n      sha256: gui.sha256, proxySettings: state.proxySettings,\n      onProgress: progress => useAppStore.getState().setDownloadProgress(progress) });\n    if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;\n    if (!guiResult.success) throw new Error(guiResult.error || '定制界面下载失败');\n    const merged = await invoke<string>('garden_merge_update', { officialPath: result.actualSavePath, guiPath: guiResult.actualSavePath,\n      version: info.versionName, officialSha256: info.sha256, guiSha256: gui.sha256 });\n    if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;\n    state.setDownloadSavePath(merged);\n    savePendingUpdateInfo(")
+          edit(silent, "    state.setDownloadSavePath(result.actualSavePath);\n    savePendingUpdateInfo(", r"""    const gui = info.gardenGui!;
+    const guiResult = await downloadUpdate({
+      url: gui.url,
+      savePath: await getUpdateSavePath(gui.filename),
+      totalSize: gui.size,
+      sha256: gui.sha256,
+      proxySettings: proxySettingsForUpdateDownload('github', state.proxySettings),
+      onProgress: progress => useAppStore.getState().setDownloadProgress(progress),
+    });
+    if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;
+    if (!guiResult.success) throw new Error(guiResult.error || '定制界面下载失败');
+    const merged = await invoke<string>('garden_merge_update', {
+      officialPath: result.actualSavePath,
+      guiPath: guiResult.actualSavePath,
+      version: info.versionName,
+      officialSha256: info.sha256!,
+      guiSha256: gui.sha256,
+    });
+    if (id !== downloadId || useAppStore.getState().downloadStatus !== 'downloading') return;
+    state.setDownloadSavePath(merged);
+    savePendingUpdateInfo(""")
           edit(silent, "downloadSavePath: result.actualSavePath, fileSize: info.fileSize, updateType: info.updateType,", "downloadSavePath: merged, fileSize: info.fileSize, updateType: 'full',")
           edit(silent, "    || !state.downloadSavePath\n    || !state.basePath", "    || !state.downloadSavePath\n    || !isGardenLocalUpdate(state.downloadSavePath)\n    || !state.basePath")
-          edit(silent, "if (state.instances.some(instance => instance.isRunning) || explorationOwnsWindow() || fishingBusy()) {", "if (state.instances.some(instance => instance.isRunning) || useExplorationStore.getState().enabled || dailyWindowReserved() || explorationOwnsWindow() || fishingBusy()) {")
+
           edit(explore, "export function setExplorationEnabled(enabled: boolean) {", "export function setExplorationEnabled(enabled: boolean) {\n  if (enabled && ['installing', 'completed'].includes(useAppStore.getState().installStatus)) return;")
-          edit(app, "import { checkForSilentUpdate, scheduleAutoUpdateChecks } from '@/services/silentUpdater';", "import { checkForSilentUpdate, scheduleAutoUpdateChecks, applyUpdateAndRestart } from '@/services/silentUpdater';")
-          edit(app, "  const [updateStartupReady, setUpdateStartupReady] = useState(false);", "  const [updateStartupReady, setUpdateStartupReady] = useState(false);\n  useEffect(() => {\n    if (!isTauri() || !updateStartupReady) return;\n    const timer = window.setInterval(() => {\n      const s = useAppStore.getState();\n      if (s.mirrorChyanSettings.autoUpdate !== false && s.downloadStatus === 'completed' && s.installStatus === 'idle' && !useExplorationStore.getState().enabled && !s.instances.some(i => i.isRunning)) void applyUpdateAndRestart();\n    }, 5000);\n    return () => window.clearInterval(timer);\n  }, [updateStartupReady]);")
-          edit(app, "      if (!autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {", "      // Garden keeps the compact dashboard free of upstream upgrade dialogs.\n      if (isTauri()) { clearUpdateCompleteInfo(); setLastSeenAppVersion(currentVersionNow); }\n      if (!isTauri() && !autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {")
+
+          # Native Garden startup never opens the upstream post-update dialog.
           edit(app, "  peekUpdateCompleteInfo,", "  clearUpdateCompleteInfo,\n  peekUpdateCompleteInfo,")
-          edit(lib, "            commands::update::extract_zip,", "            commands::update::extract_zip,\n            commands::update::garden_merge_update,")
-          edit(rust, "use super::types::ChangesJson;", "use super::types::ChangesJson;\n\n// Merge only verified upstream archives and matching Garden executables, locally.\n#[tauri::command]\npub async fn garden_merge_update(\n    official_path: String, gui_path: String, version: String,\n    official_sha256: String, gui_sha256: String,\n) -> Result<String, String> {\n    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {\n        use std::{fs::{self, File}, io::{self, Read, Write}, path::{Path, PathBuf}};\n        use sha2::{Digest, Sha256};\n        let version_ok = version.strip_prefix('v').map(|v| {\n            let p: Vec<&str> = v.split('.').collect();\n            p.len() == 3 && p.iter().all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))\n        }).unwrap_or(false);\n        if !version_ok { return Err(\"Invalid Garden version\".into()); }\n        let cache = PathBuf::from(super::file_ops::get_data_dir()?).join(\"cache\").canonicalize().map_err(|e| e.to_string())?;\n        let checked = |name: &str, expected: &str, hash: &str| -> Result<PathBuf, String> {\n            let p = Path::new(name).canonicalize().map_err(|e| e.to_string())?;\n            if p.parent() != Some(cache.as_path()) || p.file_name().and_then(|n| n.to_str()) != Some(expected) {\n                return Err(\"Unexpected update file location or name\".into());\n            }\n            if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {\n                return Err(\"Missing SHA-256\".into());\n            }\n            let mut f = File::open(&p).map_err(|e| e.to_string())?;\n            let mut h = Sha256::new();\n            let mut buf = vec![0u8; 1024 * 1024];\n            loop {\n                let n = f.read(&mut buf).map_err(|e| e.to_string())?;\n                if n == 0 { break; }\n                h.update(&buf[..n]);\n            }\n            if !format!(\"{:x}\", h.finalize()).eq_ignore_ascii_case(hash) {\n                return Err(\"Garden SHA-256 mismatch\".into());\n            }\n            Ok(p)\n        };\n        let official = checked(&official_path, &format!(\"MaaPetit-{}-win-x86_64.zip\", version), &official_sha256)?;\n        let gui = checked(&gui_path, &format!(\"MaaPetit-Garden-{}-win-x86_64.exe\", version), &gui_sha256)?;\n        let target = cache.join(format!(\"MaaPetit-Garden-{}-local.zip\", version));\n        let temp = target.with_extension(\"tmp\");\n        let result = (|| -> Result<(), String> {\n            let mut archive = zip::ZipArchive::new(File::open(&official).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;\n            {\n                let mut entry = archive.by_name(\"interface.json\").map_err(|e| e.to_string())?;\n                let mut s = String::new();\n                entry.read_to_string(&mut s).map_err(|e| e.to_string())?;\n                let data: serde_json::Value = serde_json::from_str(s.trim_start_matches('\\u{feff}')).map_err(|e| e.to_string())?;\n                let actual = data.get(\"version\").and_then(|x| x.as_str()).unwrap_or(\"\").trim_start_matches('v');\n                if actual != version.trim_start_matches('v') { return Err(\"Official archive version mismatch\".into()); }\n            }\n            let mut f = File::open(&gui).map_err(|e| e.to_string())?;\n            let mut mz = [0u8; 2];\n            f.read_exact(&mut mz).map_err(|e| e.to_string())?;\n            if &mz != b\"MZ\" { return Err(\"Invalid Garden executable\".into()); }\n            let mut writer = zip::ZipWriter::new(File::create(&temp).map_err(|e| e.to_string())?);\n            let mut replaced = 0;\n            for i in 0..archive.len() {\n                let entry = archive.by_index(i).map_err(|e| e.to_string())?;\n                if entry.enclosed_name().is_none() { return Err(\"Unsafe official archive path\".into()); }\n                if entry.name().eq_ignore_ascii_case(\"MaaPetit.exe\") {\n                    replaced += 1;\n                    continue;\n                }\n                if entry.name().eq_ignore_ascii_case(\"changes.json\") {\n                    return Err(\"A full official archive is required\".into());\n                }\n                writer.raw_copy_file(entry).map_err(|e| e.to_string())?;\n            }\n            if replaced != 1 { return Err(\"Official executable missing or duplicated\".into()); }\n            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);\n            writer.start_file(\"MaaPetit.exe\", opts).map_err(|e| e.to_string())?;\n            io::copy(&mut File::open(&gui).map_err(|e| e.to_string())?, &mut writer).map_err(|e| e.to_string())?;\n            writer.start_file(\"garden-update-origin.txt\", opts).map_err(|e| e.to_string())?;\n            writer.write_all(format!(\"MaaPetit {}\\\\nOriginal: https://github.com/architect9331/MaaPetit\\\\nGarden: https://github.com/zzh980611-del/MaaPetit-Garden\\\\n\", version).as_bytes()).map_err(|e| e.to_string())?;\n            writer.finish().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;\n            if target.exists() { fs::remove_file(&target).map_err(|e| e.to_string())?; }\n            fs::rename(&temp, &target).map_err(|e| e.to_string())?;\n            Ok(())\n        })();\n        if result.is_err() { let _ = fs::remove_file(&temp); }\n        result?;\n        let _ = fs::remove_file(official);\n        let _ = fs::remove_file(gui);\n        Ok(target.to_string_lossy().into_owned())\n    }).await.map_err(|e| e.to_string())?\n}")
-          # Validate all anchors and calculate every modification before writing anything.
-          backup=root/'.garden-ui-backup'
-          if backup.exists(): raise SystemExit('Backup folder already exists. Restore or use a fresh source tree.')
+          edit(app, "      if (!autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {", "      if (isTauri()) { clearUpdateCompleteInfo(); setLastSeenAppVersion(currentVersionNow); }\n      if (!isTauri() && !autoStart && currentVersionNow && !isDebugVersion(currentVersionNow)) {")
+
+          # Rust-side merge verifies both SHA-256 values, the official interface version and archive paths.
+          edit(rust, "use super::file_ops::get_exe_dir;", "use super::file_ops::{get_data_dir, get_exe_dir};")
+          rust_code = r"""/// Combine a verified upstream full ZIP with the matching Garden executable.
+pub fn garden_merge_update(
+    official_path: String,
+    gui_path: String,
+    version: String,
+    official_sha256: String,
+    gui_sha256: String,
+) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::{
+        fs::{self, File},
+        io::{self, Read, Write},
+        path::{Path, PathBuf},
+    };
+
+    let version_ok = version.strip_prefix('v').map(|v| {
+        let mut pieces = v.split('-');
+        let base = pieces.next().unwrap_or("");
+        let prerelease = pieces.next();
+        let base_parts: Vec<&str> = base.split('.').collect();
+        let base_ok = base_parts.len() == 3
+            && base_parts.iter().all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+        let prerelease_ok = prerelease.map_or(true, |part| {
+            part.strip_prefix("beta.").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
+        pieces.next().is_none() && base_ok && prerelease_ok
+    }).unwrap_or(false);
+    if !version_ok {
+        return Err("Garden update version is invalid".into());
+    }
+
+    let cache_dir = PathBuf::from(get_data_dir()?).join("cache");
+    fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
+    let cache = cache_dir.canonicalize().map_err(|e| e.to_string())?;
+
+    let checked = |name: &str, expected: &str, hash: &str| -> Result<PathBuf, String> {
+        let path = Path::new(name).canonicalize().map_err(|e| e.to_string())?;
+        if path.parent() != Some(cache.as_path())
+            || path.file_name().and_then(|n| n.to_str()) != Some(expected)
+        {
+            return Err("Unexpected Garden update file location or name".into());
+        }
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Missing or invalid Garden SHA-256".into());
+        }
+        let mut file = File::open(&path).map_err(|e| e.to_string())?;
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0u8; 1024 * 1024];
+        loop {
+            let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+            if read == 0 { break; }
+            digest.update(&buffer[..read]);
+        }
+        if !format!("{:x}", digest.finalize()).eq_ignore_ascii_case(hash) {
+            return Err("Garden update SHA-256 verification failed".into());
+        }
+        Ok(path)
+    };
+
+    let official = checked(
+        &official_path,
+        &format!("MaaPetit-{}-win-x86_64.zip", version),
+        &official_sha256,
+    )?;
+    let gui = checked(
+        &gui_path,
+        &format!("MaaPetit-Garden-{}-win-x86_64.exe", version),
+        &gui_sha256,
+    )?;
+
+    let target = cache.join(format!("MaaPetit-Garden-{}-local.zip", version));
+    let temporary = target.with_extension("tmp");
+    let result = (|| -> Result<(), String> {
+        let mut archive = zip::ZipArchive::new(
+            File::open(&official).map_err(|e| e.to_string())?
+        ).map_err(|e| e.to_string())?;
+        {
+            let mut entry = archive.by_name("interface.json").map_err(|e| e.to_string())?;
+            let mut content = String::new();
+            entry.read_to_string(&mut content).map_err(|e| e.to_string())?;
+            let interface: serde_json::Value =
+                serde_json::from_str(content.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+            let actual = interface.get("version").and_then(|v| v.as_str()).unwrap_or("").trim_start_matches('v');
+            if actual != version.trim_start_matches('v') {
+                return Err("Official archive version does not match Garden release".into());
+            }
+        }
+
+        let mut gui_file = File::open(&gui).map_err(|e| e.to_string())?;
+        let mut signature = [0u8; 2];
+        gui_file.read_exact(&mut signature).map_err(|e| e.to_string())?;
+        if &signature != b"MZ" {
+            return Err("Garden executable is not a Windows PE file".into());
+        }
+
+        let output = File::create(&temporary).map_err(|e| e.to_string())?;
+        let mut writer = zip::ZipWriter::new(output);
+        let mut replaced = 0usize;
+        for index in 0..archive.len() {
+            let entry = archive.by_index(index).map_err(|e| e.to_string())?;
+            if entry.enclosed_name().is_none() {
+                return Err("Official archive contains an unsafe path".into());
+            }
+            if entry.name().eq_ignore_ascii_case("MaaPetit.exe") {
+                replaced += 1;
+                continue;
+            }
+            if entry.name().eq_ignore_ascii_case("changes.json") {
+                return Err("Garden updater requires a full official archive".into());
+            }
+            writer.raw_copy_file(entry).map_err(|e| e.to_string())?;
+        }
+        if replaced != 1 {
+            return Err("Official archive must contain exactly one MaaPetit.exe".into());
+        }
+
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("MaaPetit.exe", options).map_err(|e| e.to_string())?;
+        let mut gui_file = File::open(&gui).map_err(|e| e.to_string())?;
+        io::copy(&mut gui_file, &mut writer).map_err(|e| e.to_string())?;
+
+        let marker_options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("garden-update-origin.txt", marker_options).map_err(|e| e.to_string())?;
+        writer.write_all(format!(
+            "MaaPetit {}\nOriginal: https://github.com/architect9331/MaaPetit\nGarden: https://github.com/zzh980611-del/MaaPetit-Garden\n",
+            version
+        ).as_bytes()).map_err(|e| e.to_string())?;
+
+        writer.finish().map_err(|e| e.to_string())?
+            .sync_all().map_err(|e| e.to_string())?;
+        if target.exists() {
+            fs::remove_file(&target).map_err(|e| e.to_string())?;
+        }
+        fs::rename(&temporary, &target).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result?;
+    let _ = fs::remove_file(official);
+    let _ = fs::remove_file(gui);
+    Ok(target.to_string_lossy().into_owned())
+}"""
+          edit(rust, "use super::types::{ChangesJson, MaaState};", "use super::types::{ChangesJson, MaaState};\n\n" + rust_code)
+
+          edit(bridge, "pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {\n    update::end_update_install_impl(&state)\n}", "pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {\n    update::end_update_install_impl(&state)\n}\n\n#[tauri::command]\npub async fn garden_merge_update(\n    official_path: String,\n    gui_path: String,\n    version: String,\n    official_sha256: String,\n    gui_sha256: String,\n) -> Result<String, String> {\n    tauri::async_runtime::spawn_blocking(move || {\n        update::garden_merge_update(official_path, gui_path, version, official_sha256, gui_sha256)\n    })\n    .await\n    .map_err(|e| e.to_string())?\n}")
+
+          edit(lib, "            commands::core_bridge::end_update_install,", "            commands::core_bridge::end_update_install,\n            commands::core_bridge::garden_merge_update,")
           for p in changes:
               dest=backup/p; dest.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(root/p,dest)
           for p,s in changes.items(): (root/p).write_text(s,encoding='utf-8')
@@ -519,4 +768,6 @@ jobs:
             echo "Release already exists; refusing to overwrite."
             exit 0
           fi
-          gh release create "$TAG" "garden-output/$gui" garden-output/Garden-source.patch garden-output/LICENSE garden-output/garden-update.json --repo "$GARDEN_REPO" --title "MaaPetit Garden Lite $TAG" --notes-file garden-output/RELEASE.md --target "${{ github.sha }}"
+          release_flags=()
+          if [[ "$TAG" == *-beta.* ]]; then release_flags+=(--prerelease); fi
+          gh release create "$TAG" "garden-output/$gui" garden-output/Garden-source.patch garden-output/LICENSE garden-output/garden-update.json --repo "$GARDEN_REPO" --title "MaaPetit Garden Lite $TAG" --notes-file garden-output/RELEASE.md --target "${{ github.sha }}" "${release_flags[@]}"
