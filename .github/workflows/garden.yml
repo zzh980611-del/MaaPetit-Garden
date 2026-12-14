@@ -417,6 +417,7 @@ jobs:
           edit(bridge, "pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {\n    update::end_update_install_impl(&state)\n}", "pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {\n    update::end_update_install_impl(&state)\n}\n\n#[tauri::command]\npub async fn garden_merge_update(\n    official_path: String,\n    gui_path: String,\n    version: String,\n    official_sha256: String,\n    gui_sha256: String,\n) -> Result<String, String> {\n    tauri::async_runtime::spawn_blocking(move || {\n        update::garden_merge_update(official_path, gui_path, version, official_sha256, gui_sha256)\n    })\n    .await\n    .map_err(|e| e.to_string())?\n}")
 
           edit(lib, "            commands::core_bridge::end_update_install,", "            commands::core_bridge::end_update_install,\n            commands::core_bridge::garden_merge_update,")
+          backup=root/'.garden-ui-backup'
           for p in changes:
               dest=backup/p; dest.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(root/p,dest)
           for p,s in changes.items(): (root/p).write_text(s,encoding='utf-8')
